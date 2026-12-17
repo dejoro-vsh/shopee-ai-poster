@@ -142,7 +142,9 @@ def ask_ai_analysis(metrics_list: list) -> dict:
 
 
 def send_notification(text: str):
-    """Send analysis summary via Telegram (if configured) or LINE OA."""
+    """Send private ad analysis summary via Telegram, ntfy, or LINE Admin Push (never public broadcast)."""
+    sent = False
+
     tg_token = os.getenv("TELEGRAM_BOT_TOKEN")
     tg_chat = os.getenv("TELEGRAM_CHAT_ID")
     if tg_token and tg_chat:
@@ -152,21 +154,39 @@ def send_notification(text: str):
                 json={"chat_id": tg_chat, "text": text},
                 timeout=15,
             )
-            return
+            sent = True
         except Exception as e:
             print(f"Telegram notify failed: {e}")
 
-    line_token = os.getenv("LINE_CHANNEL_ACCESS_TOKEN")
-    if line_token:
+    ntfy_topic = os.getenv("NTFY_TOPIC")
+    if ntfy_topic:
         try:
             requests.post(
-                "https://api.line.me/v2/bot/message/broadcast",
-                headers={"Content-Type": "application/json", "Authorization": f"Bearer {line_token}"},
-                json={"messages": [{"type": "text", "text": text[:4900]}]},
+                f"https://ntfy.sh/{ntfy_topic.strip()}",
+                data=text.encode("utf-8"),
+                headers={"Title": "Shopee AI Ads Report"},
                 timeout=15,
             )
+            sent = True
         except Exception as e:
-            print(f"LINE notify failed: {e}")
+            print(f"ntfy notify failed: {e}")
+
+    line_token = os.getenv("LINE_CHANNEL_ACCESS_TOKEN")
+    line_admin_id = os.getenv("LINE_ADMIN_USER_ID")
+    if line_token and line_admin_id:
+        try:
+            requests.post(
+                "https://api.line.me/v2/bot/message/push",
+                headers={"Content-Type": "application/json", "Authorization": f"Bearer {line_token}"},
+                json={"to": line_admin_id.strip(), "messages": [{"type": "text", "text": text[:4900]}]},
+                timeout=15,
+            )
+            sent = True
+        except Exception as e:
+            print(f"LINE admin push failed: {e}")
+
+    if not sent:
+        print("Notice: --notify set, but no private channel (TELEGRAM_BOT_TOKEN+TELEGRAM_CHAT_ID, NTFY_TOPIC, or LINE_ADMIN_USER_ID) configured. Saved to DB/file only.")
 
 
 def run_analysis(date_preset: str = "today", auto_pause: bool = False, notify: bool = False) -> dict:
@@ -225,7 +245,14 @@ def run_analysis(date_preset: str = "today", auto_pause: bool = False, notify: b
             )
         send_notification("\n".join(lines))
 
-    return {"ads": evaluated, "ai_report": ai_report}
+    result = {"ads": evaluated, "ai_report": ai_report}
+    try:
+        with open("ads_report_latest.json", "w", encoding="utf-8") as f:
+            json.dump(result, f, ensure_ascii=False, indent=2)
+    except Exception:
+        pass
+
+    return result
 
 
 def main():
