@@ -302,6 +302,25 @@ class MetaAdsClient:
             raise ValueError("status must be ACTIVE or PAUSED")
         return self._request("POST", str(ad_id), data={"status": status})
 
+    def activate_ad_stack(self, ad_id: str) -> dict:
+        """Activate Campaign, AdSet, and Ad together so delivery starts immediately."""
+        ad_info = self._request("GET", str(ad_id), params={"fields": "id,campaign_id,adset_id"})
+        campaign_id = ad_info.get("campaign_id")
+        adset_id = ad_info.get("adset_id")
+        results = {}
+        if campaign_id:
+            results["campaign"] = self._request("POST", str(campaign_id), data={"status": "ACTIVE"})
+        if adset_id:
+            results["adset"] = self._request("POST", str(adset_id), data={"status": "ACTIVE"})
+        results["ad"] = self._request("POST", str(ad_id), data={"status": "ACTIVE"})
+        return {
+            "campaign_id": campaign_id,
+            "adset_id": adset_id,
+            "ad_id": str(ad_id),
+            "status": "ACTIVE",
+            "responses": results,
+        }
+
     def update_adset_budget(self, adset_id: str, new_daily_budget_thb: float) -> dict:
         """Adjust AdSet daily budget within the configured safety ceiling."""
         if new_daily_budget_thb <= 0 or new_daily_budget_thb > self.max_daily_budget_thb:
@@ -340,6 +359,9 @@ def main():
 
     pause_p = sub.add_parser("pause", help="Pause an Ad by ID")
     pause_p.add_argument("--ad-id", required=True)
+
+    activate_p = sub.add_parser("activate", help="Activate Campaign + AdSet + Ad by Ad ID")
+    activate_p.add_argument("--ad-id", required=True)
 
     args = parser.parse_args()
     client = MetaAdsClient()
@@ -382,6 +404,12 @@ def main():
 
         res = client.set_ad_status(args.ad_id, "PAUSED")
         update_ad_campaign_status(args.ad_id, "PAUSED", "Paused via CLI")
+        print(json.dumps(res, ensure_ascii=False, indent=2))
+    elif args.cmd == "activate":
+        from db import update_ad_campaign_status
+
+        res = client.activate_ad_stack(args.ad_id)
+        update_ad_campaign_status(args.ad_id, "ACTIVE", "Activated Campaign+AdSet+Ad via CLI")
         print(json.dumps(res, ensure_ascii=False, indent=2))
 
 
