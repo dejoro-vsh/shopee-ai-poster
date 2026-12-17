@@ -37,6 +37,7 @@ class MetaAdsClient:
         )
         self.page_id = (os.getenv("FB_PAGE_ID") or "").strip()
         self.pixel_id = (os.getenv("META_PIXEL_ID") or "").strip()
+        self.verified_identity_id = (os.getenv("META_VERIFIED_IDENTITY_ID") or "").strip()
         self.max_daily_budget_thb = float(os.getenv("ADS_MAX_DAILY_BUDGET_THB") or 150)
 
         self.session = requests.Session()
@@ -75,6 +76,7 @@ class MetaAdsClient:
             "ad_accounts": ad_accounts.get("data", []),
             "configured_ad_account": self.ad_account_id or None,
             "configured_pixel_id": self.pixel_id or None,
+            "configured_verified_identity_id": self.verified_identity_id or None,
         }
         if self.ad_account_id:
             pixels = self._request(
@@ -148,6 +150,7 @@ class MetaAdsClient:
                 "name": f"[AI-Aff] {name}",
                 "objective": objective,
                 "status": status,
+                "is_adset_budget_sharing_enabled": False,
                 "special_ad_categories": json.dumps([]),
             },
         )
@@ -182,7 +185,24 @@ class MetaAdsClient:
         else:
             adset_data["optimization_goal"] = "LANDING_PAGE_VIEWS"
 
-        adset = self._request("POST", f"{self.ad_account_id}/adsets", data=adset_data)
+        if self.verified_identity_id:
+            adset_data["regional_regulated_categories"] = json.dumps(["THAILAND_UNIVERSAL"])
+            adset_data["regional_regulation_identities"] = json.dumps(
+                {
+                    "universal_beneficiary": self.verified_identity_id,
+                    "universal_payer": self.verified_identity_id,
+                }
+            )
+
+        try:
+            adset = self._request("POST", f"{self.ad_account_id}/adsets", data=adset_data)
+        except Exception:
+            # Roll back empty campaign if adset creation fails
+            try:
+                self._request("DELETE", campaign_id)
+            except Exception:
+                pass
+            raise
         adset_id = adset["id"]
 
         thumb = thumbnail_url or self.get_reel_thumbnail(reel_id)
@@ -234,6 +254,24 @@ class MetaAdsClient:
             "daily_budget_thb": daily_budget_thb,
         }
 
+    def discover_verified_identity(self) -> list:
+        """Inspect recent AdSets in the Ad Account to extract regional_regulation_identities."""
+        if not self.ad_account_id:
+            raise MetaAdsError("FB_AD_ACCOUNT_ID is not set in .env")
+        data = self._request(
+            "GET",
+            f"{self.ad_account_id}/adsets",
+            params={
+                "fields": "id,name,regional_regulated_categories,regional_regulation_identities",
+                "limit": 10,
+            },
+        )
+        found = []
+        for item in data.get("data", []):
+            if item.get("regional_regulation_identities") or item.get("regional_regulated_categories"):
+                found.append(item)
+        return found
+
     def set_ad_status(self, ad_id: str, status: str) -> dict:
         """Set an Ad status to ACTIVE or PAUSED."""
         if status not in {"ACTIVE", "PAUSED"}:
@@ -258,6 +296,7 @@ def main():
     sub = parser.add_subparsers(dest="cmd", required=True)
 
     sub.add_parser("verify", help="Verify Marketing API token, Ad Account, and Pixel setup")
+    sub.add_parser("discover-identity", help="Extract THAILAND_UNIVERSAL verified identity ID from recent AdSets")
 
     insights_p = sub.add_parser("insights", help="List ads and recent insights")
     insights_p.add_argument("--date-preset", default="last_7d")
@@ -283,6 +322,8 @@ def main():
 
     if args.cmd == "verify":
         print(json.dumps(client.verify_setup(), ensure_ascii=False, indent=2))
+    elif args.cmd == "discover-identity":
+        print(json.dumps(client.discover_verified_identity(), ensure_ascii=False, indent=2))
     elif args.cmd == "insights":
         print(json.dumps(client.list_ads_with_insights(date_preset=args.date_preset), ensure_ascii=False, indent=2))
     elif args.cmd == "launch-reel":
