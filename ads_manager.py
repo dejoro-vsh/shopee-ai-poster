@@ -116,8 +116,8 @@ class MetaAdsClient:
         destination_url: str,
         message: str,
         daily_budget_thb: float = 80.0,
-        age_min: int = 22,
-        age_max: int = 55,
+        age_min: int = 20,
+        age_max: int = 65,
         genders: list = None,
         cta_type: str = "LEARN_MORE",
         activate: bool = False,
@@ -156,11 +156,12 @@ class MetaAdsClient:
         )
         campaign_id = campaign["id"]
 
+        use_advantage = age_max >= 65 and not genders
         targeting = {
             "geo_locations": {"countries": ["TH"]},
             "age_min": age_min,
             "age_max": age_max,
-            "targeting_automation": {"advantage_audience": 1},
+            "targeting_automation": {"advantage_audience": 1 if use_advantage else 0},
         }
         if genders:
             targeting["genders"] = genders  # 1 = Male, 2 = Female
@@ -196,54 +197,54 @@ class MetaAdsClient:
 
         try:
             adset = self._request("POST", f"{self.ad_account_id}/adsets", data=adset_data)
+            adset_id = adset["id"]
+
+            thumb = thumbnail_url or self.get_reel_thumbnail(reel_id)
+            video_data = {
+                "video_id": str(reel_id),
+                "message": message,
+                "call_to_action": {
+                    "type": cta_type,
+                    "value": {"link": destination_url},
+                },
+            }
+            if thumb:
+                video_data["image_url"] = thumb
+
+            creative = self._request(
+                "POST",
+                f"{self.ad_account_id}/adcreatives",
+                data={
+                    "name": f"[Creative] {name}",
+                    "object_story_spec": json.dumps(
+                        {
+                            "page_id": self.page_id,
+                            "video_data": video_data,
+                        }
+                    ),
+                },
+            )
+            creative_id = creative["id"]
+
+            ad_payload = {
+                "name": f"[Ad] {name}",
+                "adset_id": adset_id,
+                "creative": json.dumps({"creative_id": creative_id}),
+                "status": status,
+            }
+            if self.pixel_id:
+                ad_payload["tracking_specs"] = json.dumps(
+                    [{"action.type": ["offsite_conversion"], "fb_pixel": [self.pixel_id]}]
+                )
+
+            ad = self._request("POST", f"{self.ad_account_id}/ads", data=ad_payload)
         except Exception:
-            # Roll back empty campaign if adset creation fails
+            # Roll back empty campaign (and nested adset) if any downstream step fails
             try:
                 self._request("DELETE", campaign_id)
             except Exception:
                 pass
             raise
-        adset_id = adset["id"]
-
-        thumb = thumbnail_url or self.get_reel_thumbnail(reel_id)
-        video_data = {
-            "video_id": str(reel_id),
-            "message": message,
-            "call_to_action": {
-                "type": cta_type,
-                "value": {"link": destination_url},
-            },
-        }
-        if thumb:
-            video_data["image_url"] = thumb
-
-        creative = self._request(
-            "POST",
-            f"{self.ad_account_id}/adcreatives",
-            data={
-                "name": f"[Creative] {name}",
-                "object_story_spec": json.dumps(
-                    {
-                        "page_id": self.page_id,
-                        "video_data": video_data,
-                    }
-                ),
-            },
-        )
-        creative_id = creative["id"]
-
-        ad_payload = {
-            "name": f"[Ad] {name}",
-            "adset_id": adset_id,
-            "creative": json.dumps({"creative_id": creative_id}),
-            "status": status,
-        }
-        if self.pixel_id:
-            ad_payload["tracking_specs"] = json.dumps(
-                [{"action.type": ["offsite_conversion"], "fb_pixel": [self.pixel_id]}]
-            )
-
-        ad = self._request("POST", f"{self.ad_account_id}/ads", data=ad_payload)
         return {
             "campaign_id": campaign_id,
             "adset_id": adset_id,
