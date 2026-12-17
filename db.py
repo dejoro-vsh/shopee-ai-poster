@@ -128,6 +128,46 @@ def init_db():
                     cur.execute(stmt)
                 except Exception as e:
                     print(f"Notice: {e}")
+
+            # Track Meta Ads campaigns linked to Shopee products & blog posts
+            cur.execute("""
+                CREATE TABLE IF NOT EXISTS ad_campaigns (
+                    id SERIAL PRIMARY KEY,
+                    product_id VARCHAR(255),
+                    blog_slug TEXT,
+                    reel_id VARCHAR(255),
+                    sub_id VARCHAR(255),
+                    campaign_id VARCHAR(255),
+                    adset_id VARCHAR(255),
+                    creative_id VARCHAR(255),
+                    ad_id VARCHAR(255) UNIQUE,
+                    daily_budget_thb DECIMAL(10,2) DEFAULT 0,
+                    target_max_cpc_thb DECIMAL(10,2) DEFAULT 3.0,
+                    commission_thb DECIMAL(10,2) DEFAULT 0,
+                    status VARCHAR(50) DEFAULT 'PAUSED',
+                    notes TEXT,
+                    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+                    updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+                )
+            """)
+            cur.execute("""
+                CREATE TABLE IF NOT EXISTS ad_insights_log (
+                    id SERIAL PRIMARY KEY,
+                    ad_id VARCHAR(255) NOT NULL,
+                    date_preset VARCHAR(50),
+                    spend_thb DECIMAL(10,2) DEFAULT 0,
+                    impressions INTEGER DEFAULT 0,
+                    clicks INTEGER DEFAULT 0,
+                    outbound_clicks INTEGER DEFAULT 0,
+                    shopee_clicks INTEGER DEFAULT 0,
+                    ctr FLOAT DEFAULT 0.0,
+                    cpc_thb DECIMAL(10,2) DEFAULT 0,
+                    frequency FLOAT DEFAULT 0.0,
+                    ai_recommendation TEXT,
+                    action_taken VARCHAR(100),
+                    recorded_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+                )
+            """)
             
             conn.commit()
     finally:
@@ -170,5 +210,124 @@ def get_recently_used_images(limit=100):
             return {row[0] for row in cur.fetchall() if row[0]}
     except Exception:
         return set()
+    finally:
+        conn.close()
+
+
+def save_ad_campaign(campaign_data: dict):
+    """Insert or update a tracked Meta Ad record in Neon DB."""
+    conn = get_db_connection()
+    try:
+        with conn.cursor() as cur:
+            cur.execute(
+                """
+                INSERT INTO ad_campaigns (
+                    product_id, blog_slug, reel_id, sub_id,
+                    campaign_id, adset_id, creative_id, ad_id,
+                    daily_budget_thb, target_max_cpc_thb, commission_thb,
+                    status, notes
+                ) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
+                ON CONFLICT (ad_id) DO UPDATE SET
+                    status = EXCLUDED.status,
+                    daily_budget_thb = EXCLUDED.daily_budget_thb,
+                    target_max_cpc_thb = EXCLUDED.target_max_cpc_thb,
+                    notes = EXCLUDED.notes,
+                    updated_at = CURRENT_TIMESTAMP
+                """,
+                (
+                    str(campaign_data.get("product_id") or ""),
+                    campaign_data.get("blog_slug") or "",
+                    str(campaign_data.get("reel_id") or ""),
+                    campaign_data.get("sub_id") or "",
+                    str(campaign_data.get("campaign_id") or ""),
+                    str(campaign_data.get("adset_id") or ""),
+                    str(campaign_data.get("creative_id") or ""),
+                    str(campaign_data.get("ad_id") or ""),
+                    float(campaign_data.get("daily_budget_thb") or 0),
+                    float(campaign_data.get("target_max_cpc_thb") or 3.0),
+                    float(campaign_data.get("commission_thb") or 0),
+                    campaign_data.get("status") or "PAUSED",
+                    campaign_data.get("notes") or "",
+                ),
+            )
+            conn.commit()
+    finally:
+        conn.close()
+
+
+def update_ad_campaign_status(ad_id: str, status: str, notes: str = None):
+    """Update the status (ACTIVE/PAUSED/STOPPED_LOSS) of a tracked Meta Ad."""
+    conn = get_db_connection()
+    try:
+        with conn.cursor() as cur:
+            if notes is not None:
+                cur.execute(
+                    """
+                    UPDATE ad_campaigns
+                    SET status = %s, notes = %s, updated_at = CURRENT_TIMESTAMP
+                    WHERE ad_id = %s
+                    """,
+                    (status, notes, str(ad_id)),
+                )
+            else:
+                cur.execute(
+                    """
+                    UPDATE ad_campaigns
+                    SET status = %s, updated_at = CURRENT_TIMESTAMP
+                    WHERE ad_id = %s
+                    """,
+                    (status, str(ad_id)),
+                )
+            conn.commit()
+    finally:
+        conn.close()
+
+
+def get_tracked_ads(status_filter: str = None):
+    """Return tracked ad campaigns ordered by newest first."""
+    conn = get_db_connection()
+    try:
+        with conn.cursor(cursor_factory=RealDictCursor) as cur:
+            if status_filter:
+                cur.execute(
+                    "SELECT * FROM ad_campaigns WHERE status = %s ORDER BY created_at DESC",
+                    (status_filter,),
+                )
+            else:
+                cur.execute("SELECT * FROM ad_campaigns ORDER BY created_at DESC")
+            return list(cur.fetchall())
+    finally:
+        conn.close()
+
+
+def log_ad_insight(insight_data: dict):
+    """Persist an ad performance snapshot and AI decision into ad_insights_log."""
+    conn = get_db_connection()
+    try:
+        with conn.cursor() as cur:
+            cur.execute(
+                """
+                INSERT INTO ad_insights_log (
+                    ad_id, date_preset, spend_thb, impressions, clicks,
+                    outbound_clicks, shopee_clicks, ctr, cpc_thb,
+                    frequency, ai_recommendation, action_taken
+                ) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
+                """,
+                (
+                    str(insight_data.get("ad_id")),
+                    insight_data.get("date_preset") or "today",
+                    float(insight_data.get("spend_thb") or 0),
+                    int(insight_data.get("impressions") or 0),
+                    int(insight_data.get("clicks") or 0),
+                    int(insight_data.get("outbound_clicks") or 0),
+                    int(insight_data.get("shopee_clicks") or 0),
+                    float(insight_data.get("ctr") or 0.0),
+                    float(insight_data.get("cpc_thb") or 0),
+                    float(insight_data.get("frequency") or 0.0),
+                    insight_data.get("ai_recommendation") or "",
+                    insight_data.get("action_taken") or "NONE",
+                ),
+            )
+            conn.commit()
     finally:
         conn.close()
