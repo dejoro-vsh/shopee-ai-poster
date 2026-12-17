@@ -109,6 +109,15 @@ class MetaAdsClient:
         data = self._request("GET", reel_id, params={"fields": "id,picture"})
         return data.get("picture") or ""
 
+    def get_reel_story_id(self, reel_id: str) -> str:
+        """Resolve an existing Reel/Video ID to its published Page object_story_id (<page_id>_<post_id>)."""
+        data = self._request("GET", str(reel_id), params={"fields": "id,post_id,from"})
+        post_id = data.get("post_id")
+        page_id = (data.get("from") or {}).get("id") or self.page_id
+        if post_id and page_id:
+            return f"{page_id}_{post_id}"
+        return ""
+
     def create_reel_ad(
         self,
         name: str,
@@ -199,22 +208,31 @@ class MetaAdsClient:
             adset = self._request("POST", f"{self.ad_account_id}/adsets", data=adset_data)
             adset_id = adset["id"]
 
-            thumb = thumbnail_url or self.get_reel_thumbnail(reel_id)
-            video_data = {
-                "video_id": str(reel_id),
-                "message": message,
-                "call_to_action": {
-                    "type": cta_type,
-                    "value": {"link": destination_url},
-                },
-            }
-            if thumb:
-                video_data["image_url"] = thumb
-
-            creative = self._request(
-                "POST",
-                f"{self.ad_account_id}/adcreatives",
-                data={
+            story_id = self.get_reel_story_id(reel_id)
+            if story_id:
+                creative_data = {
+                    "name": f"[Creative] {name}",
+                    "object_story_id": story_id,
+                    "call_to_action": json.dumps(
+                        {
+                            "type": cta_type,
+                            "value": {"link": destination_url},
+                        }
+                    ),
+                }
+            else:
+                thumb = thumbnail_url or self.get_reel_thumbnail(reel_id)
+                video_data = {
+                    "video_id": str(reel_id),
+                    "message": message,
+                    "call_to_action": {
+                        "type": cta_type,
+                        "value": {"link": destination_url},
+                    },
+                }
+                if thumb:
+                    video_data["image_url"] = thumb
+                creative_data = {
                     "name": f"[Creative] {name}",
                     "object_story_spec": json.dumps(
                         {
@@ -222,7 +240,12 @@ class MetaAdsClient:
                             "video_data": video_data,
                         }
                     ),
-                },
+                }
+
+            creative = self._request(
+                "POST",
+                f"{self.ad_account_id}/adcreatives",
+                data=creative_data,
             )
             creative_id = creative["id"]
 
