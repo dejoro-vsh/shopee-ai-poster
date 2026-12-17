@@ -1,4 +1,5 @@
 import argparse
+from datetime import datetime
 import json
 import os
 import socket
@@ -363,6 +364,12 @@ def main():
     activate_p = sub.add_parser("activate", help="Activate Campaign + AdSet + Ad by Ad ID")
     activate_p.add_argument("--ad-id", required=True)
 
+    sched_en_p = sub.add_parser("schedule-enable", help="Arm an Ad for 07:00-22:00 daily schedule")
+    sched_en_p.add_argument("--ad-id", required=True)
+
+    sub.add_parser("schedule-on", help="Turn ON all PAUSED_SCHEDULE ads (run at 07:00)")
+    sub.add_parser("schedule-off", help="Turn OFF all ACTIVE ads for the night (run at 22:00)")
+
     args = parser.parse_args()
     client = MetaAdsClient()
 
@@ -411,6 +418,49 @@ def main():
         res = client.activate_ad_stack(args.ad_id)
         update_ad_campaign_status(args.ad_id, "ACTIVE", "Activated Campaign+AdSet+Ad via CLI")
         print(json.dumps(res, ensure_ascii=False, indent=2))
+    elif args.cmd == "schedule-enable":
+        from db import init_db, update_ad_campaign_status
+
+        init_db()
+        hour = datetime.now().hour
+        if 7 <= hour < 22:
+            res = client.activate_ad_stack(args.ad_id)
+            update_ad_campaign_status(args.ad_id, "ACTIVE", "Dayparting enabled (active window 07:00-22:00)")
+            print(json.dumps({"mode": "ACTIVE_NOW", **res}, ensure_ascii=False, indent=2))
+        else:
+            client.set_ad_status(args.ad_id, "PAUSED")
+            update_ad_campaign_status(args.ad_id, "PAUSED_SCHEDULE", "Armed for 07:00-22:00 dayparting")
+            print(json.dumps({"mode": "PAUSED_SCHEDULE", "ad_id": args.ad_id, "note": "Will activate at 07:00 via schedule-on"}, ensure_ascii=False, indent=2))
+    elif args.cmd == "schedule-on":
+        from db import get_tracked_ads, init_db, update_ad_campaign_status
+
+        init_db()
+        rows = get_tracked_ads("PAUSED_SCHEDULE")
+        activated = []
+        for row in rows:
+            ad_id = str(row["ad_id"])
+            try:
+                client.activate_ad_stack(ad_id)
+                update_ad_campaign_status(ad_id, "ACTIVE", "Dayparting ON (07:00)")
+                activated.append(ad_id)
+            except MetaAdsError as e:
+                print(f"Failed to activate {ad_id}: {e}", file=sys.stderr)
+        print(json.dumps({"activated": activated, "count": len(activated)}, ensure_ascii=False, indent=2))
+    elif args.cmd == "schedule-off":
+        from db import get_tracked_ads, init_db, update_ad_campaign_status
+
+        init_db()
+        rows = get_tracked_ads("ACTIVE")
+        paused = []
+        for row in rows:
+            ad_id = str(row["ad_id"])
+            try:
+                client.set_ad_status(ad_id, "PAUSED")
+                update_ad_campaign_status(ad_id, "PAUSED_SCHEDULE", "Dayparting OFF (22:00)")
+                paused.append(ad_id)
+            except MetaAdsError as e:
+                print(f"Failed to pause {ad_id}: {e}", file=sys.stderr)
+        print(json.dumps({"paused_for_night": paused, "count": len(paused)}, ensure_ascii=False, indent=2))
 
 
 if __name__ == "__main__":
