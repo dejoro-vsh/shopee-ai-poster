@@ -132,6 +132,7 @@ class MetaAdsClient:
         cta_type: str = "LEARN_MORE",
         activate: bool = False,
         thumbnail_url: str = "",
+        objective_mode: str = "traffic",
     ) -> dict:
         """
         Create Campaign -> AdSet -> AdCreative (reusing existing Reel video_id) -> Ad.
@@ -148,9 +149,9 @@ class MetaAdsClient:
         status = "ACTIVE" if activate else "PAUSED"
         budget_satang = int(round(daily_budget_thb * 100))
 
-        # Use OUTCOME_SALES when Pixel is configured (optimizes for InitiateCheckout / ShopeeClick),
-        # otherwise fall back to OUTCOME_TRAFFIC (Landing Page Views).
-        use_pixel_opt = bool(self.pixel_id)
+        # Default to OUTCOME_TRAFFIC (Landing Page Views) so new Pixels deliver immediately;
+        # switch to 'sales' once Pixel has accumulated >= 15-30 InitiateCheckout events.
+        use_pixel_opt = objective_mode == "sales" and bool(self.pixel_id)
         objective = "OUTCOME_SALES" if use_pixel_opt else "OUTCOME_TRAFFIC"
 
         campaign = self._request(
@@ -356,6 +357,7 @@ def main():
     launch_p.add_argument("--sub-id", default="")
     launch_p.add_argument("--commission", type=float, default=0.0)
     launch_p.add_argument("--thumbnail-url", default="")
+    launch_p.add_argument("--objective", choices=["traffic", "sales"], default="traffic", help="traffic (Landing Page Views, fast delivery) or sales (Offsite Conversions)")
     launch_p.add_argument("--activate", action="store_true", help="Launch immediately as ACTIVE instead of PAUSED")
 
     pause_p = sub.add_parser("pause", help="Pause an Ad by ID")
@@ -391,6 +393,7 @@ def main():
             daily_budget_thb=args.budget,
             activate=args.activate,
             thumbnail_url=args.thumbnail_url,
+            objective_mode=args.objective,
         )
         max_cpc = round(args.commission * 0.04, 2) if args.commission > 0 else 3.0
         save_ad_campaign(
