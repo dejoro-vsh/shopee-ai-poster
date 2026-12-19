@@ -1,5 +1,7 @@
 *.csv
 .env
 ads_report_latest.json
+ad_winners_latest.json
+.cache/
 ads_log.txt
 __pycache__/
