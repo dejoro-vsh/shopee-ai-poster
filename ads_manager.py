@@ -94,7 +94,7 @@ class MetaAdsClient:
             raise MetaAdsError("FB_AD_ACCOUNT_ID is not set in .env")
 
         fields = (
-            "id,name,status,effective_status,adset_id,campaign_id,"
+            "id,name,status,effective_status,adset_id,campaign_id,issues_info,"
             f"insights.date_preset({date_preset})"
             "{spend,impressions,clicks,ctr,cpc,frequency,outbound_clicks,actions,cost_per_action_type}"
         )
@@ -372,6 +372,12 @@ def main():
     sub.add_parser("schedule-on", help="Turn ON all PAUSED_SCHEDULE ads (run at 07:00)")
     sub.add_parser("schedule-off", help="Turn OFF all ACTIVE ads for the night (run at 22:00)")
 
+    reg_p = sub.add_parser("register", help="Register an existing UI-created Ad into Neon DB for 07:00-22:00 schedule & ROI rules")
+    reg_p.add_argument("--ad-id", required=True)
+    reg_p.add_argument("--commission", type=float, default=59.4)
+    reg_p.add_argument("--sub-id", default="fbad-reel3116")
+    reg_p.add_argument("--slug", default="review-book-plod-nee-duay-ai")
+
     args = parser.parse_args()
     client = MetaAdsClient()
 
@@ -464,6 +470,40 @@ def main():
             except MetaAdsError as e:
                 print(f"Failed to pause {ad_id}: {e}", file=sys.stderr)
         print(json.dumps({"paused_for_night": paused, "count": len(paused)}, ensure_ascii=False, indent=2))
+    elif args.cmd == "register":
+        from db import init_db, save_ad_campaign
+
+        init_db()
+        ad_info = client._request(
+            "GET",
+            str(args.ad_id),
+            params={"fields": "id,name,status,campaign_id,adset_id,creative{id}"},
+        )
+        adset_id = ad_info.get("adset_id")
+        daily_budget_thb = 80.0
+        if adset_id:
+            adset_info = client._request("GET", str(adset_id), params={"fields": "daily_budget"})
+            if adset_info.get("daily_budget"):
+                daily_budget_thb = float(adset_info["daily_budget"]) / 100.0
+
+        max_cpc = round(args.commission * 0.04, 2) if args.commission > 0 else 3.0
+        payload = {
+            "product_id": "",
+            "blog_slug": args.slug,
+            "reel_id": "",
+            "sub_id": args.sub_id,
+            "campaign_id": ad_info.get("campaign_id") or "",
+            "adset_id": adset_id or "",
+            "creative_id": (ad_info.get("creative") or {}).get("id") or "",
+            "ad_id": str(args.ad_id),
+            "daily_budget_thb": daily_budget_thb,
+            "target_max_cpc_thb": max_cpc,
+            "commission_thb": args.commission,
+            "status": ad_info.get("status") or "ACTIVE",
+            "notes": f"Registered UI-created Ad: {ad_info.get('name')}",
+        }
+        save_ad_campaign(payload)
+        print(json.dumps(payload, ensure_ascii=False, indent=2))
 
 
 if __name__ == "__main__":

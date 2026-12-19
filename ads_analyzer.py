@@ -60,11 +60,16 @@ def parse_ad_metrics(ad_obj: dict, tracked_map: dict) -> dict:
 
     commission = float(tracked.get("commission_thb") or 50.0)
     target_max_cpc = float(tracked.get("target_max_cpc_thb") or round(commission * 0.04, 2))
+    issues = [
+        f"#{i.get('error_code')}: {i.get('error_summary')}"
+        for i in (ad_obj.get("issues_info") or [])
+    ]
 
     return {
         "ad_id": ad_id,
         "ad_name": ad_obj.get("name"),
         "status": ad_obj.get("effective_status") or ad_obj.get("status"),
+        "issues": issues,
         "sub_id": tracked.get("sub_id") or "",
         "blog_slug": tracked.get("blog_slug") or "",
         "commission_thb": commission,
@@ -90,6 +95,13 @@ def evaluate_rules(m: dict) -> dict:
     cost_per_click = m["cost_per_target_click_thb"]
 
     stop_threshold = max(commission * 1.2, 60.0)
+
+    if m.get("issues"):
+        return {
+            "signal": "AD_ERROR",
+            "action": "FIX_IN_ADS_MANAGER",
+            "reason": "พบข้อผิดพลาดจาก Meta: " + "; ".join(m["issues"]),
+        }
 
     if m["status"] != "ACTIVE":
         return {"signal": "INACTIVE", "action": "NONE", "reason": "โฆษณาไม่ได้เปิดใช้งานอยู่"}
