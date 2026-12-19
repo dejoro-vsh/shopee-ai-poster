@@ -168,6 +168,18 @@ def init_db():
                     recorded_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
                 )
             """)
+            cur.execute("""
+                CREATE TABLE IF NOT EXISTS shopee_roi_entries (
+                    id SERIAL PRIMARY KEY,
+                    entry_date DATE NOT NULL,
+                    sub_id VARCHAR(255) DEFAULT '',
+                    orders_count INTEGER DEFAULT 0,
+                    gross_sales_thb DECIMAL(10,2) DEFAULT 0,
+                    commission_thb DECIMAL(10,2) DEFAULT 0,
+                    notes TEXT DEFAULT '',
+                    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+                )
+            """)
             
             conn.commit()
     finally:
@@ -328,6 +340,61 @@ def log_ad_insight(insight_data: dict):
                     insight_data.get("action_taken") or "NONE",
                 ),
             )
+            conn.commit()
+    finally:
+        conn.close()
+
+
+def add_roi_entry(entry_date: str, sub_id: str, orders_count: int, gross_sales_thb: float, commission_thb: float, notes: str = ""):
+    """Insert a manual or CSV-imported Shopee Affiliate commission record."""
+    conn = get_db_connection()
+    try:
+        with conn.cursor() as cur:
+            cur.execute(
+                """
+                INSERT INTO shopee_roi_entries (
+                    entry_date, sub_id, orders_count, gross_sales_thb, commission_thb, notes
+                ) VALUES (%s, %s, %s, %s, %s, %s)
+                """,
+                (
+                    entry_date,
+                    (sub_id or "").strip(),
+                    int(orders_count or 0),
+                    float(gross_sales_thb or 0),
+                    float(commission_thb or 0),
+                    (notes or "").strip(),
+                ),
+            )
+            conn.commit()
+    finally:
+        conn.close()
+
+
+def list_roi_entries(limit: int = 100):
+    """Fetch recent Shopee Affiliate commission entries ordered newest first."""
+    conn = get_db_connection()
+    try:
+        with conn.cursor(cursor_factory=RealDictCursor) as cur:
+            cur.execute(
+                """
+                SELECT id, entry_date, sub_id, orders_count, gross_sales_thb, commission_thb, notes, created_at
+                FROM shopee_roi_entries
+                ORDER BY entry_date DESC, id DESC
+                LIMIT %s
+                """,
+                (int(limit),),
+            )
+            return list(cur.fetchall())
+    finally:
+        conn.close()
+
+
+def delete_roi_entry(entry_id: int):
+    """Delete a Shopee Affiliate ROI entry by id."""
+    conn = get_db_connection()
+    try:
+        with conn.cursor() as cur:
+            cur.execute("DELETE FROM shopee_roi_entries WHERE id = %s", (int(entry_id),))
             conn.commit()
     finally:
         conn.close()

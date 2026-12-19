@@ -1,0 +1,742 @@
+<!DOCTYPE html>
+<html lang="th">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Shopee Ads Command Center</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <style>
+    body { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Noto Sans Thai", sans-serif; }
+    .tab-btn.active { background-color: #ea580c; color: #ffffff; border-color: #ea580c; }
+    .mono { font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace; }
+  </style>
+</head>
+<body class="bg-slate-950 text-slate-100 min-h-screen">
+  <!-- Toast -->
+  <div id="toast" class="fixed bottom-5 right-5 z-50 hidden bg-emerald-600 text-white px-4 py-2.5 rounded-xl shadow-xl text-sm font-medium"></div>
+
+  <!-- Auth Gate -->
+  <div id="authGate" class="hidden fixed inset-0 z-50 bg-slate-950/95 flex items-center justify-center p-4">
+    <div class="bg-slate-900 border border-slate-800 rounded-2xl p-6 w-full max-w-sm shadow-2xl">
+      <h2 class="text-xl font-bold text-white mb-1">🔐 Shopee Ads Command Center</h2>
+      <p class="text-slate-400 text-sm mb-4">กรุณาใส่รหัสผ่านที่ตั้งไว้ใน <code class="text-orange-400">.env</code></p>
+      <input id="loginPassword" type="password" placeholder="รหัสผ่าน..." class="w-full px-3.5 py-2.5 rounded-xl bg-slate-800 border border-slate-700 text-white mb-3 focus:outline-none focus:border-orange-500" />
+      <button onclick="doLogin()" class="w-full bg-orange-600 hover:bg-orange-500 text-white font-semibold py-2.5 rounded-xl transition">เข้าสู่ระบบ</button>
+      <p id="loginErr" class="text-rose-400 text-xs mt-2 hidden"></p>
+    </div>
+  </div>
+
+  <!-- App Shell -->
+  <div id="appShell" class="max-w-7xl mx-auto px-4 py-5">
+    <!-- Header -->
+    <header class="flex flex-col md:flex-row md:items-center md:justify-between gap-3 pb-5 border-b border-slate-800">
+      <div>
+        <div class="flex items-center gap-2.5">
+          <span class="text-2xl">🚀</span>
+          <h1 class="text-xl md:text-2xl font-bold text-white">Shopee Ads Command Center</h1>
+          <span class="text-xs px-2.5 py-0.5 rounded-full bg-emerald-500/15 text-emerald-300 border border-emerald-500/30">Tailscale Private • Read-Only Meta</span>
+        </div>
+        <p class="text-xs text-slate-400 mt-1">จัดการหาสินค้า ปั้นบทความ SEO ชุดยิง Facebook Ads วิเคราะห์ Breakdown และเช็กกำไรในหน้าเดียว</p>
+      </div>
+      <div class="flex flex-wrap items-center gap-2">
+        <a href="https://review.bizxthai.com" target="_blank" class="text-xs px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 border border-slate-700 text-slate-200">🌐 review.bizxthai.com</a>
+        <a href="https://adsmanager.facebook.com/adsmanager/manage/campaigns" target="_blank" class="text-xs px-3 py-1.5 rounded-lg bg-blue-600/20 hover:bg-blue-600/30 border border-blue-500/40 text-blue-300">📘 เปิด Meta Ads Manager</a>
+        <button id="logoutBtn" onclick="doLogout()" class="hidden text-xs px-3 py-1.5 rounded-lg bg-rose-600/20 hover:bg-rose-600/30 border border-rose-500/40 text-rose-300">ออกจากระบบ</button>
+      </div>
+    </header>
+
+    <!-- Nav Tabs -->
+    <nav class="flex gap-2 overflow-x-auto py-4">
+      <button onclick="switchTab('hunter')" id="tab-hunter" class="tab-btn active whitespace-nowrap px-4 py-2 rounded-xl border border-slate-800 bg-slate-900 text-sm font-medium transition">🏆 หาสินค้ายิง Ads</button>
+      <button onclick="switchTab('studio')" id="tab-studio" class="tab-btn whitespace-nowrap px-4 py-2 rounded-xl border border-slate-800 bg-slate-900 text-sm font-medium transition">✍️ ปั้นบทความ &amp; ชุดยิง Ads</button>
+      <button onclick="switchTab('ads')" id="tab-ads" class="tab-btn whitespace-nowrap px-4 py-2 rounded-xl border border-slate-800 bg-slate-900 text-sm font-medium transition">📊 วิเคราะห์ Ads &amp; Breakdown</button>
+      <button onclick="switchTab('roi')" id="tab-roi" class="tab-btn whitespace-nowrap px-4 py-2 rounded-xl border border-slate-800 bg-slate-900 text-sm font-medium transition">💰 เทียบกำไร &amp; ROI</button>
+      <button onclick="switchTab('auto')" id="tab-auto" class="tab-btn whitespace-nowrap px-4 py-2 rounded-xl border border-slate-800 bg-slate-900 text-sm font-medium transition">⚙️ บอท &amp; กฎอัตโนมัติ</button>
+    </nav>
+
+    <!-- TAB 1: PRODUCT HUNTER -->
+    <section id="panel-hunter" class="space-y-4">
+      <div class="bg-slate-900 border border-slate-800 rounded-2xl p-4 space-y-3">
+        <div class="flex flex-wrap items-center justify-between gap-3">
+          <div class="flex gap-2">
+            <button onclick="setHunterMode('db')" id="hm-db" class="px-3.5 py-1.5 rounded-lg text-sm font-semibold bg-orange-600 text-white">💎 คลัง Neon DB (มีค่าคอมฯ)</button>
+            <button onclick="setHunterMode('rapid')" id="hm-rapid" class="px-3.5 py-1.5 rounded-lg text-sm font-semibold bg-slate-800 text-slate-300 border border-slate-700">🔥 RapidAPI สด (Trending + Flash Sale)</button>
+          </div>
+          <div class="flex items-center gap-2">
+            <span id="rapidQuotaBadge" class="hidden text-xs px-2.5 py-1 rounded-lg bg-slate-800 text-amber-300 border border-amber-500/30"></span>
+            <button onclick="loadHunter(true)" id="refreshRapidBtn" class="hidden text-xs px-3 py-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-500 text-white font-medium">🔄 ดึงข้อมูลสดจาก Shopee (ใช้ 2 calls)</button>
+            <button onclick="runAiProductPicks()" class="text-xs px-3.5 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white font-semibold">🤖 ให้ AI คัด Top 5 + Hook 3 วิ</button>
+          </div>
+        </div>
+
+        <!-- Filters -->
+        <div class="grid grid-cols-2 md:grid-cols-6 gap-2.5 pt-2">
+          <input id="fKeyword" type="text" placeholder="ค้นหาชื่อสินค้า..." class="col-span-2 md:col-span-2 px-3 py-2 rounded-xl bg-slate-800 border border-slate-700 text-sm" />
+          <input id="fMinPrice" type="number" value="199" placeholder="ราคาขั้นต่ำ" class="px-3 py-2 rounded-xl bg-slate-800 border border-slate-700 text-sm" title="ราคาขั้นต่ำ (บาท)" />
+          <input id="fMaxPrice" type="number" value="1500" placeholder="ราคาสูงสุด" class="px-3 py-2 rounded-xl bg-slate-800 border border-slate-700 text-sm" title="ราคาสูงสุด (บาท)" />
+          <input id="fMinComm" type="number" value="45" placeholder="คอมขั้นต่ำ(บ.)" class="px-3 py-2 rounded-xl bg-slate-800 border border-slate-700 text-sm" title="ค่าคอมมิชชันขั้นต่ำ (บาท)" />
+          <button onclick="loadHunter(false)" class="px-4 py-2 rounded-xl bg-orange-600 hover:bg-orange-500 text-white text-sm font-semibold">🔍 ค้นหา / กรอง</button>
+        </div>
+      </div>
+
+      <div id="aiPicksBox" class="hidden bg-emerald-950/30 border border-emerald-500/40 rounded-2xl p-4 space-y-3"></div>
+
+      <div id="hunterList" class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4"></div>
+    </section>
+
+    <!-- TAB 2: STUDIO -->
+    <section id="panel-studio" class="hidden space-y-4">
+      <div class="bg-slate-900 border border-slate-800 rounded-2xl p-4 space-y-3">
+        <h2 class="font-bold text-lg text-white">สร้างบทความ AI SEO + ชุดข้อความยิง Ads อัตโนมัติ</h2>
+        <div class="grid grid-cols-1 md:grid-cols-3 gap-3">
+          <div class="md:col-span-2">
+            <label class="block text-xs text-slate-400 mb-1">ลิงก์สินค้า Shopee (เช่น https://s.shopee.co.th/... หรือ https://shopee.co.th/product/...)</label>
+            <input id="stUrl" type="text" placeholder="วางลิงก์ Shopee ที่นี่..." class="w-full px-3.5 py-2.5 rounded-xl bg-slate-800 border border-slate-700 text-sm" />
+          </div>
+          <div>
+            <label class="block text-xs text-slate-400 mb-1">Sub ID สำหรับตามออเดอร์</label>
+            <input id="stSubId" type="text" value="fbad-clip02" class="w-full px-3.5 py-2.5 rounded-xl bg-slate-800 border border-slate-700 text-sm mono" />
+          </div>
+          <div class="md:col-span-2">
+            <label class="block text-xs text-slate-400 mb-1">จุดเด่น / ข้อความเพิ่มเติมให้ AI เขียนตรงใจ (Optional)</label>
+            <input id="stNotes" type="text" placeholder="เช่น โปรตีนพืช ดื่มง่าย ไม่สากคอ เหมาะกับคนลดน้ำหนัก..." class="w-full px-3.5 py-2.5 rounded-xl bg-slate-800 border border-slate-700 text-sm" />
+          </div>
+          <div>
+            <label class="block text-xs text-slate-400 mb-1">URL รูปปก Override (ถ้าว่างจะใช้รูปสินค้าจาก Shopee)</label>
+            <input id="stImg" type="text" placeholder="https://..." class="w-full px-3.5 py-2.5 rounded-xl bg-slate-800 border border-slate-700 text-sm" />
+          </div>
+        </div>
+        <button onclick="generateStudio()" id="stGenBtn" class="px-5 py-2.5 rounded-xl bg-orange-600 hover:bg-orange-500 text-white font-semibold text-sm">✨ สร้างบทความ SEO + ชุดยิง Facebook Ads</button>
+      </div>
+
+      <div id="studioResult" class="hidden grid grid-cols-1 lg:grid-cols-2 gap-4">
+        <!-- Article Box -->
+        <div class="bg-slate-900 border border-slate-800 rounded-2xl p-4 space-y-3">
+          <div class="flex items-center justify-between">
+            <h3 class="font-bold text-white">📝 บทความสำหรับ review.bizxthai.com</h3>
+            <button onclick="publishStudio()" id="stPubBtn" class="px-4 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-sm font-semibold">🚀 เผยแพร่ขึ้นเว็บทันที</button>
+          </div>
+          <input id="artTitle" type="text" class="w-full px-3 py-2 rounded-xl bg-slate-800 border border-slate-700 text-sm font-semibold" />
+          <div class="grid grid-cols-2 gap-2">
+            <input id="artSlug" type="text" class="px-3 py-2 rounded-xl bg-slate-800 border border-slate-700 text-xs mono" />
+            <input id="artCategory" type="text" class="px-3 py-2 rounded-xl bg-slate-800 border border-slate-700 text-xs" />
+          </div>
+          <textarea id="artExcerpt" rows="2" class="w-full px-3 py-2 rounded-xl bg-slate-800 border border-slate-700 text-xs"></textarea>
+          <textarea id="artContent" rows="10" class="w-full px-3 py-2 rounded-xl bg-slate-800 border border-slate-700 text-xs mono"></textarea>
+          <div id="publishedBanner" class="hidden p-3 rounded-xl bg-emerald-950/60 border border-emerald-500/40 text-xs space-y-2"></div>
+        </div>
+
+        <!-- Ad Kit Box -->
+        <div class="bg-slate-900 border border-slate-800 rounded-2xl p-4 space-y-3">
+          <h3 class="font-bold text-white">🎯 ชุด Copy วางใน Facebook Ads Manager</h3>
+          <div id="adKitFields" class="space-y-3 text-sm"></div>
+        </div>
+      </div>
+    </section>
+
+    <!-- TAB 3: ADS MONITOR -->
+    <section id="panel-ads" class="hidden space-y-4">
+      <div class="flex flex-wrap items-center justify-between gap-3 bg-slate-900 border border-slate-800 rounded-2xl p-4">
+        <div class="flex items-center gap-2">
+          <span class="text-sm text-slate-300 font-medium">ช่วงเวลา:</span>
+          <select id="adsDatePreset" onchange="loadAdsOverview()" class="px-3 py-1.5 rounded-xl bg-slate-800 border border-slate-700 text-sm">
+            <option value="maximum" selected>ทั้งหมด (Maximum)</option>
+            <option value="today">วันนี้ (Today)</option>
+            <option value="yesterday">เมื่อวาน (Yesterday)</option>
+            <option value="last_7d">7 วันล่าสุด</option>
+          </select>
+          <button onclick="loadAdsOverview()" class="px-3.5 py-1.5 rounded-xl bg-orange-600 hover:bg-orange-500 text-white text-sm font-medium">🔄 อัปเดตตัวเลข</button>
+        </div>
+        <div id="adsSelectedActions" class="flex items-center gap-2"></div>
+      </div>
+
+      <div id="adsCards" class="space-y-3"></div>
+      <div id="adsWarnings"></div>
+      <div id="adsAiVerdict" class="hidden bg-indigo-950/40 border border-indigo-500/40 rounded-2xl p-4 space-y-2"></div>
+
+      <div id="adsBreakdowns" class="hidden grid grid-cols-1 lg:grid-cols-2 gap-4">
+        <div class="bg-slate-900 border border-slate-800 rounded-2xl p-4">
+          <h3 class="font-bold text-white mb-2">👥 แยกตามอายุ &amp; เพศ</h3>
+          <div id="bdAgeTable" class="overflow-x-auto text-xs"></div>
+        </div>
+        <div class="bg-slate-900 border border-slate-800 rounded-2xl p-4">
+          <h3 class="font-bold text-white mb-2">📱 แยกตามตำแหน่งจัดวาง (Placement)</h3>
+          <div id="bdPlaceTable" class="overflow-x-auto text-xs"></div>
+        </div>
+        <div class="lg:col-span-2 bg-slate-900 border border-slate-800 rounded-2xl p-4">
+          <h3 class="font-bold text-white mb-2">🕒 แยกรายชั่วโมง (ดูช่วง 22:00–00:00 เทียบกลางวัน)</h3>
+          <div id="bdHourlyTable" class="overflow-x-auto text-xs"></div>
+        </div>
+      </div>
+    </section>
+
+    <!-- TAB 4: ROI TRACKER -->
+    <section id="panel-roi" class="hidden space-y-4">
+      <div id="roiKpis" class="grid grid-cols-2 md:grid-cols-4 gap-3"></div>
+
+      <div class="grid grid-cols-1 lg:grid-cols-2 gap-4">
+        <div class="bg-slate-900 border border-slate-800 rounded-2xl p-4 space-y-3">
+          <h3 class="font-bold text-white">➕ บันทึกยอดค่าคอม Shopee ประจำวัน</h3>
+          <div class="grid grid-cols-2 gap-2.5 text-sm">
+            <input id="roiDate" type="date" class="px-3 py-2 rounded-xl bg-slate-800 border border-slate-700" />
+            <input id="roiSubId" type="text" placeholder="sub_id (เช่น fbad-reel3116)" class="px-3 py-2 rounded-xl bg-slate-800 border border-slate-700" />
+            <input id="roiOrders" type="number" placeholder="จำนวนออเดอร์" class="px-3 py-2 rounded-xl bg-slate-800 border border-slate-700" />
+            <input id="roiComm" type="number" step="0.01" placeholder="ค่าคอมที่ได้ (บาท)" class="px-3 py-2 rounded-xl bg-slate-800 border border-slate-700" />
+            <input id="roiSales" type="number" step="0.01" placeholder="ยอดขายรวม (บาท)" class="px-3 py-2 rounded-xl bg-slate-800 border border-slate-700" />
+            <input id="roiNotes" type="text" placeholder="หมายเหตุ" class="px-3 py-2 rounded-xl bg-slate-800 border border-slate-700" />
+          </div>
+          <button onclick="addRoiEntry()" class="px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-sm font-semibold">💾 บันทึกยอด</button>
+        </div>
+
+        <div class="bg-slate-900 border border-slate-800 rounded-2xl p-4 space-y-3">
+          <h3 class="font-bold text-white">📄 หรืออัปโหลดไฟล์ CSV จาก Shopee Affiliate</h3>
+          <p class="text-xs text-slate-400">ส่งออก Conversion Report (.csv) จาก affiliate.shopee.co.th แล้วอัปโหลดเข้ามารวมอัตโนมัติ</p>
+          <input id="roiCsvFile" type="file" accept=".csv" class="block w-full text-xs text-slate-300 file:mr-3 file:py-2 file:px-4 file:rounded-xl file:border-0 file:bg-slate-800 file:text-white hover:file:bg-slate-700" />
+          <button onclick="uploadRoiCsv()" class="px-4 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white text-sm font-semibold">⬆️ อัปโหลด CSV</button>
+        </div>
+      </div>
+
+      <div class="bg-slate-900 border border-slate-800 rounded-2xl p-4">
+        <h3 class="font-bold text-white mb-3">📋 ประวัติรายรับค่าคอมมิชชัน Shopee</h3>
+        <div id="roiTable" class="overflow-x-auto text-xs"></div>
+      </div>
+    </section>
+
+    <!-- TAB 5: AUTOMATION -->
+    <section id="panel-auto" class="hidden space-y-4">
+      <div class="flex flex-wrap gap-2 bg-slate-900 border border-slate-800 rounded-2xl p-4">
+        <button onclick="sendTelegramNow()" class="px-4 py-2 rounded-xl bg-sky-600 hover:bg-sky-500 text-white text-sm font-semibold">📲 ส่งรายงาน Ads เข้า Telegram ทันที</button>
+        <button onclick="runAppNow()" class="px-4 py-2 rounded-xl bg-orange-600 hover:bg-orange-500 text-white text-sm font-semibold">▶️ สั่งบอท app.py โพสต์บทความทันที</button>
+        <button onclick="loadAutomation()" class="px-4 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-200 text-sm">🔄 รีเฟรชสถานะ</button>
+      </div>
+
+      <div class="grid grid-cols-1 lg:grid-cols-2 gap-4">
+        <div class="bg-slate-900 border border-slate-800 rounded-2xl p-4 space-y-2">
+          <h3 class="font-bold text-white">⏱️ Meta Automated Rules &amp; Pixel</h3>
+          <div id="autoRules" class="text-xs space-y-2"></div>
+        </div>
+        <div class="bg-slate-900 border border-slate-800 rounded-2xl p-4 space-y-2">
+          <h3 class="font-bold text-white">⚡ กิจกรรมล่าสุดในบัญชี Meta Ads</h3>
+          <div id="autoActivities" class="text-xs space-y-1.5 max-h-72 overflow-y-auto"></div>
+        </div>
+      </div>
+
+      <div class="grid grid-cols-1 lg:grid-cols-2 gap-4">
+        <div class="bg-slate-900 border border-slate-800 rounded-2xl p-4">
+          <h3 class="font-bold text-white mb-2">📜 bot_log.txt (ล่าสุด)</h3>
+          <pre id="botLogBox" class="text-[11px] bg-slate-950 p-3 rounded-xl text-slate-300 max-h-72 overflow-auto mono"></pre>
+        </div>
+        <div class="bg-slate-900 border border-slate-800 rounded-2xl p-4">
+          <h3 class="font-bold text-white mb-2">📜 ads_log.txt (ล่าสุด)</h3>
+          <pre id="adsLogBox" class="text-[11px] bg-slate-950 p-3 rounded-xl text-slate-300 max-h-72 overflow-auto mono"></pre>
+        </div>
+      </div>
+    </section>
+  </div>
+
+  <script>
+    let hunterMode = "db";
+    let currentHunterItems = [];
+    let currentStudioData = null;
+    let currentSelectedAdId = null;
+
+    function toast(msg, isErr = false) {
+      const el = document.getElementById("toast");
+      el.textContent = msg;
+      el.className = `fixed bottom-5 right-5 z-50 px-4 py-2.5 rounded-xl shadow-xl text-sm font-medium ${isErr ? "bg-rose-600" : "bg-emerald-600"} text-white`;
+      el.classList.remove("hidden");
+      setTimeout(() => el.classList.add("hidden"), 3200);
+    }
+
+    async function api(url, opts = {}) {
+      const res = await fetch(url, opts);
+      if (res.status === 401) {
+        document.getElementById("authGate").classList.remove("hidden");
+        throw new Error("กรุณาเข้าสู่ระบบ");
+      }
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(data.detail || `Error ${res.status}`);
+      return data;
+    }
+
+    function copyText(txt) {
+      navigator.clipboard.writeText(txt || "");
+      toast("คัดลอกข้อความแล้ว ✅");
+    }
+
+    function esc(s) {
+      return String(s ?? "").replace(/[&<>"']/g, c => ({ "&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;" }[c]));
+    }
+
+    async function checkAuth() {
+      const st = await api("/api/auth/status");
+      if (st.auth_required) document.getElementById("logoutBtn").classList.remove("hidden");
+      if (!st.authenticated) {
+        document.getElementById("authGate").classList.remove("hidden");
+      } else {
+        loadHunter(false);
+      }
+    }
+
+    async function doLogin() {
+      const pw = document.getElementById("loginPassword").value;
+      try {
+        await api("/api/auth/login", { method: "POST", headers: {"Content-Type":"application/json"}, body: JSON.stringify({password: pw}) });
+        document.getElementById("authGate").classList.add("hidden");
+        document.getElementById("loginErr").classList.add("hidden");
+        loadHunter(false);
+      } catch (e) {
+        const err = document.getElementById("loginErr");
+        err.textContent = e.message;
+        err.classList.remove("hidden");
+      }
+    }
+
+    async function doLogout() {
+      await api("/api/auth/logout", { method: "POST" });
+      location.reload();
+    }
+
+    function switchTab(tab) {
+      ["hunter","studio","ads","roi","auto"].forEach(t => {
+        document.getElementById(`panel-${t}`).classList.toggle("hidden", t !== tab);
+        document.getElementById(`tab-${t}`).classList.toggle("active", t === tab);
+      });
+      if (tab === "ads") loadAdsOverview();
+      if (tab === "roi") loadRoi();
+      if (tab === "auto") loadAutomation();
+    }
+
+    // --- TAB 1: HUNTER ---
+    function setHunterMode(mode) {
+      hunterMode = mode;
+      document.getElementById("hm-db").className = mode === "db" ? "px-3.5 py-1.5 rounded-lg text-sm font-semibold bg-orange-600 text-white" : "px-3.5 py-1.5 rounded-lg text-sm font-semibold bg-slate-800 text-slate-300 border border-slate-700";
+      document.getElementById("hm-rapid").className = mode === "rapid" ? "px-3.5 py-1.5 rounded-lg text-sm font-semibold bg-orange-600 text-white" : "px-3.5 py-1.5 rounded-lg text-sm font-semibold bg-slate-800 text-slate-300 border border-slate-700";
+      document.getElementById("refreshRapidBtn").classList.toggle("hidden", mode !== "rapid");
+      document.getElementById("fMinComm").disabled = (mode === "rapid");
+      loadHunter(false);
+    }
+
+    async function loadHunter(refreshRapid) {
+      const box = document.getElementById("hunterList");
+      box.innerHTML = `<div class="col-span-full text-slate-400 text-sm py-8 text-center">⏳ กำลังโหลดข้อมูลสินค้า...</div>`;
+      try {
+        const minP = document.getElementById("fMinPrice").value || 199;
+        const maxP = document.getElementById("fMaxPrice").value || 1500;
+        const minC = document.getElementById("fMinComm").value || 45;
+        const kw = encodeURIComponent(document.getElementById("fKeyword").value || "");
+        let data;
+        if (hunterMode === "db") {
+          data = await api(`/api/products/db?q=${kw}&min_price=${minP}&max_price=${maxP}&min_comm=${minC}&limit=36`);
+          document.getElementById("rapidQuotaBadge").classList.add("hidden");
+        } else {
+          data = await api(`/api/products/rapid?min_price=${minP}&max_price=${maxP}&refresh=${refreshRapid}`);
+          if (data.remaining_calls) {
+            const qb = document.getElementById("rapidQuotaBadge");
+            qb.textContent = `RapidAPI คงเหลือ ${data.remaining_calls}/1,000 calls`;
+            qb.classList.remove("hidden");
+          }
+        }
+        currentHunterItems = data.items || [];
+        renderHunterItems(currentHunterItems);
+      } catch (e) {
+        box.innerHTML = `<div class="col-span-full text-rose-400 text-sm p-4 bg-rose-950/30 rounded-xl">${esc(e.message)}</div>`;
+      }
+    }
+
+    function renderHunterItems(items) {
+      const box = document.getElementById("hunterList");
+      if (!items.length) {
+        box.innerHTML = `<div class="col-span-full text-slate-400 text-sm py-8 text-center">ไม่พบสินค้าที่ตรงเงื่อนไข ลองขยายช่วงราคาหรือลดค่าคอมขั้นต่ำ</div>`;
+        return;
+      }
+      box.innerHTML = items.map((c, idx) => `
+        <div class="bg-slate-900 border border-slate-800 rounded-2xl p-3.5 flex flex-col justify-between gap-3 hover:border-slate-700 transition">
+          <div class="flex gap-3">
+            <img src="${esc(c.image_url)}" onerror="this.style.display='none'" class="w-20 h-20 rounded-xl object-cover bg-slate-800 shrink-0" />
+            <div class="min-w-0 flex-1">
+              <div class="flex items-center gap-1.5 flex-wrap mb-1">
+                <span class="text-[10px] px-2 py-0.5 rounded-full bg-slate-800 text-slate-300">${esc(c.source)}</span>
+                ${c.is_official_or_verified ? `<span class="text-[10px] px-2 py-0.5 rounded-full bg-blue-500/20 text-blue-300">Official/Mall</span>` : ""}
+              </div>
+              <h3 class="text-sm font-semibold text-white line-clamp-2">${esc(c.title)}</h3>
+              <div class="text-xs text-slate-400 mt-1 flex flex-wrap gap-x-3 gap-y-0.5">
+                <span class="text-orange-400 font-bold">฿${Number(c.price_thb).toLocaleString()}</span>
+                <span>⭐ ${c.rating}</span>
+                <span>ขาย ${Number(c.sold || 0).toLocaleString()}</span>
+                ${c.reviews ? `<span>รีวิว ${Number(c.reviews).toLocaleString()}</span>` : ""}
+              </div>
+              ${c.commission_thb ? `<div class="text-xs font-semibold text-emerald-400 mt-1">💰 คอม ฿${c.commission_thb} (${c.commission_rate_pct || 0}%)</div>` : `<div class="text-[11px] text-amber-400 mt-1">⚠️ เช็กเรตคอมใน affiliate.shopee.co.th</div>`}
+            </div>
+          </div>
+          <div class="flex gap-2">
+            <a href="${esc(c.product_link)}" target="_blank" class="flex-1 text-center text-xs py-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-200">ดูใน Shopee</a>
+            <button onclick="sendToStudio(${idx})" class="flex-1 text-xs py-2 rounded-xl bg-orange-600 hover:bg-orange-500 text-white font-semibold">✍️ ปั้นชุดยิง Ads ➡️</button>
+          </div>
+        </div>
+      `).join("");
+    }
+
+    function sendToStudio(idx) {
+      const c = currentHunterItems[idx];
+      if (!c) return;
+      document.getElementById("stUrl").value = c.product_link;
+      document.getElementById("stImg").value = c.image_url || "";
+      document.getElementById("stSubId").value = `fbad-${c.item_id.slice(-4)}`;
+      switchTab("studio");
+      toast("ดึงสินค้ามาหน้า Studio แล้ว กดสร้างบทความได้เลย!");
+    }
+
+    async function runAiProductPicks() {
+      if (!currentHunterItems.length) return toast("ไม่มีสินค้าให้วิเคราะห์", true);
+      const box = document.getElementById("aiPicksBox");
+      box.classList.remove("hidden");
+      box.innerHTML = `<div class="text-sm text-emerald-300">🤖 Gemini กำลังคัด Top 5 และคิด Hook 3 วินาทีแรก...</div>`;
+      try {
+        const res = await api("/api/products/ai-picks", {
+          method: "POST",
+          headers: {"Content-Type":"application/json"},
+          body: JSON.stringify({ candidates: currentHunterItems.slice(0, 15) }),
+        });
+        const picks = res.picks || [];
+        box.innerHTML = `<h3 class="font-bold text-emerald-300">🤖 AI Top 5 แนะนำสำหรับยิง Facebook Reels Ads</h3>` + picks.map(p => `
+          <div class="bg-slate-900/90 border border-emerald-500/30 rounded-xl p-3 text-xs space-y-1">
+            <div class="font-bold text-white">รหัสสินค้า: ${esc(p.item_id)} — กลุ่มเป้าหมาย: ${esc(p.target_audience)}</div>
+            <div class="text-slate-300">${esc(p.reason)}</div>
+            <div class="text-amber-300">🎬 <b>Hook 3 วิ:</b> "${esc(p.hook_3s)}"</div>
+          </div>
+        `).join("");
+      } catch (e) {
+        box.innerHTML = `<div class="text-rose-400 text-sm">${esc(e.message)}</div>`;
+      }
+    }
+
+    // --- TAB 2: STUDIO ---
+    async function generateStudio() {
+      const url = document.getElementById("stUrl").value.trim();
+      if (!url) return toast("กรุณาวางลิงก์ Shopee ก่อน", true);
+      const btn = document.getElementById("stGenBtn");
+      btn.disabled = true; btn.textContent = "⏳ AI กำลังสร้างบทความ + ชุด Copy Ads...";
+      try {
+        const data = await api("/api/studio/generate", {
+          method: "POST",
+          headers: {"Content-Type":"application/json"},
+          body: JSON.stringify({
+            url,
+            sub_id: document.getElementById("stSubId").value.trim(),
+            image_url: document.getElementById("stImg").value.trim(),
+            notes: document.getElementById("stNotes").value.trim(),
+          }),
+        });
+        currentStudioData = data;
+        document.getElementById("artTitle").value = data.article.title || "";
+        document.getElementById("artSlug").value = data.article.slug || "";
+        document.getElementById("artCategory").value = data.article.category || "";
+        document.getElementById("artExcerpt").value = data.article.excerpt || "";
+        document.getElementById("artContent").value = data.article.content || "";
+        document.getElementById("publishedBanner").classList.add("hidden");
+
+        const kit = data.ad_kit || {};
+        const script = kit.reels_script || {};
+        const fields = [
+          { label: "1. ข้อความหลัก (Primary Text)", val: kit.primary_text },
+          { label: "2. ข้อความพาดหัว (Headline)", val: kit.headline },
+          { label: "3. คำอธิบาย (Description)", val: kit.description },
+          { label: "4. ปลายทาง URL เว็บไซต์ (ติด UTM)", val: data.article.ad_destination_url },
+          { label: "5. คอมเมนต์ปักหมุด (ใส่ใต้คลิป Reel)", val: kit.pinned_comment },
+          { label: "🎬 สคริปต์คลิป Reels 30 วิ", val: `Hook (0-3s): ${script.hook_0_3s || ""}\nBody (3-22s): ${script.body_3_22s || ""}\nCTA (22-30s): ${script.cta_22_30s || ""}` },
+        ];
+        document.getElementById("adKitFields").innerHTML = `
+          <div class="p-3 rounded-xl bg-slate-800/70 border border-slate-700 text-xs flex flex-wrap gap-4">
+            <span>💰 ค่าคอมฯ: <b class="text-emerald-400">฿${data.product.commission}</b></span>
+            <span>🎯 เป้า Max CPC: <b class="text-amber-300">฿${data.target_max_cpc_thb}</b></span>
+            <span>🛒 เป้า Cost/Shopee Click: <b class="text-sky-300">≤ ฿${data.target_max_ic_thb}</b></span>
+            <div class="w-full text-slate-300">👥 แนะนำกลุ่มเป้าหมาย: ${esc(kit.recommended_targeting || "25-54 ปี เน้น Facebook Reels")}</div>
+          </div>
+        ` + fields.map((f, i) => `
+          <div class="bg-slate-800/60 border border-slate-700 rounded-xl p-3 space-y-1.5">
+            <div class="flex justify-between items-center">
+              <span class="text-xs font-semibold text-slate-300">${esc(f.label)}</span>
+              <button onclick="copyField(${i})" class="text-xs px-2.5 py-1 rounded-lg bg-slate-700 hover:bg-orange-600 text-white">📋 Copy</button>
+            </div>
+            <textarea id="kitField-${i}" rows="${i === 0 || i === 5 ? 5 : 2}" class="w-full bg-slate-950 border border-slate-800 rounded-lg p-2 text-xs text-slate-200">${esc(f.val || "")}</textarea>
+          </div>
+        `).join("");
+
+        document.getElementById("studioResult").classList.remove("hidden");
+        toast("สร้างบทความ + ชุด Copy Ads สำเร็จ!");
+      } catch (e) {
+        toast(e.message, true);
+      } finally {
+        btn.disabled = false; btn.textContent = "✨ สร้างบทความ SEO + ชุดยิง Facebook Ads";
+      }
+    }
+
+    function copyField(i) {
+      copyText(document.getElementById(`kitField-${i}`).value);
+    }
+
+    async function publishStudio() {
+      if (!currentStudioData) return;
+      const btn = document.getElementById("stPubBtn");
+      btn.disabled = true; btn.textContent = "⏳ กำลังเผยแพร่...";
+      try {
+        const res = await api("/api/studio/publish", {
+          method: "POST",
+          headers: {"Content-Type":"application/json"},
+          body: JSON.stringify({
+            product_id: currentStudioData.product.product_id,
+            aff_link: currentStudioData.product.aff_link,
+            image_url: document.getElementById("stImg").value.trim() || currentStudioData.product.image_url,
+            slug: document.getElementById("artSlug").value.trim(),
+            category: document.getElementById("artCategory").value.trim(),
+            title: document.getElementById("artTitle").value.trim(),
+            excerpt: document.getElementById("artExcerpt").value.trim(),
+            content: document.getElementById("artContent").value,
+          }),
+        });
+        const banner = document.getElementById("publishedBanner");
+        banner.classList.remove("hidden");
+        banner.innerHTML = `
+          <div class="font-bold text-emerald-300">✅ เผยแพร่บทความลงเว็บเรียบร้อย!</div>
+          <div><a href="${esc(res.blog_url)}" target="_blank" class="underline text-sky-300">${esc(res.blog_url)}</a></div>
+          <button onclick="copyText('${esc(res.ad_destination_url)}')" class="px-3 py-1 rounded-lg bg-emerald-600 text-white font-semibold">📋 Copy ลิงก์ปลายทาง Ads (+UTM)</button>
+        `;
+        toast("เผยแพร่สำเร็จ!");
+      } catch (e) {
+        toast(e.message, true);
+      } finally {
+        btn.disabled = false; btn.textContent = "🚀 เผยแพร่ขึ้นเว็บทันที";
+      }
+    }
+
+    // --- TAB 3: ADS MONITOR ---
+    async function loadAdsOverview() {
+      const box = document.getElementById("adsCards");
+      const preset = document.getElementById("adsDatePreset").value;
+      box.innerHTML = `<div class="text-slate-400 text-sm py-6 text-center">⏳ กำลังดึงข้อมูลสดจาก Meta API (Read-Only)...</div>`;
+      try {
+        const data = await api(`/api/ads/overview?date_preset=${preset}`);
+        const ads = data.ads || [];
+        if (!ads.length) {
+          box.innerHTML = `<div class="text-slate-400 text-sm py-6 text-center">ไม่พบแอดในบัญชี ${esc(data.ad_account_id)}</div>`;
+          return;
+        }
+        box.innerHTML = ads.map(a => {
+          const icCost = a.shopee_clicks > 0 ? `฿${(a.spend_thb / a.shopee_clicks).toFixed(2)}` : "—";
+          const hasErr = (a.issues || []).length > 0;
+          return `
+            <div class="bg-slate-900 border ${hasErr ? "border-rose-500/60" : "border-slate-800"} rounded-2xl p-4 space-y-3">
+              <div class="flex flex-wrap items-center justify-between gap-2">
+                <div>
+                  <div class="flex items-center gap-2 flex-wrap">
+                    <h3 class="font-bold text-white">${esc(a.ad_name)}</h3>
+                    <span class="text-xs px-2.5 py-0.5 rounded-full ${a.status === "ACTIVE" ? "bg-emerald-500/20 text-emerald-300" : "bg-amber-500/20 text-amber-300"}">${esc(a.status)}</span>
+                    ${a.daily_budget_thb ? `<span class="text-xs text-slate-400">งบ ฿${a.daily_budget_thb}/วัน</span>` : ""}
+                  </div>
+                  <div class="text-[11px] text-slate-400 mono">Ad ID: ${esc(a.ad_id)} • Signal: ${esc(a.rule?.signal)}</div>
+                </div>
+                <div class="flex gap-2">
+                  <button onclick="loadBreakdowns('${esc(a.ad_id)}')" class="text-xs px-3 py-1.5 rounded-xl bg-slate-800 hover:bg-slate-700 border border-slate-700 text-white">🔎 ดู Breakdown</button>
+                  <button onclick="runAiAnalyzeAd('${esc(a.ad_id)}')" class="text-xs px-3 py-1.5 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white font-semibold">🤖 AI วิเคราะห์เจาะลึก</button>
+                </div>
+              </div>
+              ${hasErr ? `<div class="p-2.5 rounded-xl bg-rose-950/60 border border-rose-500/40 text-xs text-rose-300">❌ ${esc(a.issues.join(" | "))}</div>` : ""}
+              <div class="grid grid-cols-3 md:grid-cols-7 gap-2 text-center">
+                <div class="bg-slate-800/70 rounded-xl p-2"><div class="text-[11px] text-slate-400">จ่ายไป</div><div class="font-bold text-orange-400">฿${a.spend_thb.toFixed(2)}</div></div>
+                <div class="bg-slate-800/70 rounded-xl p-2"><div class="text-[11px] text-slate-400">เห็น (Imp)</div><div class="font-bold">${a.impressions.toLocaleString()}</div><div class="text-[10px] text-slate-400">CPM ฿${a.cpm_thb}</div></div>
+                <div class="bg-slate-800/70 rounded-xl p-2"><div class="text-[11px] text-slate-400">คลิกออกเว็บ</div><div class="font-bold text-sky-300">${a.outbound_clicks}</div><div class="text-[10px] text-slate-400">CTR ${a.ctr}%</div></div>
+                <div class="bg-slate-800/70 rounded-xl p-2"><div class="text-[11px] text-slate-400">โหลดเว็บ (LPV)</div><div class="font-bold">${a.landing_page_views}</div></div>
+                <div class="bg-slate-800/70 rounded-xl p-2"><div class="text-[11px] text-slate-400">อ่านบทความ</div><div class="font-bold">${a.view_content}</div></div>
+                <div class="bg-slate-800/70 rounded-xl p-2"><div class="text-[11px] text-slate-400">กดไป Shopee</div><div class="font-bold text-emerald-400">${a.shopee_clicks}</div><div class="text-[10px] text-emerald-300">${icCost}/คลิก</div></div>
+                <div class="bg-slate-800/70 rounded-xl p-2"><div class="text-[11px] text-slate-400">Hook 3วิ</div><div class="font-bold text-amber-300">${a.video_hook_rate_pct}%</div><div class="text-[10px] text-slate-400">เฉลี่ย ${a.video_avg_sec} วิ</div></div>
+              </div>
+            </div>
+          `;
+        }).join("");
+        if (ads[0]) loadBreakdowns(ads[0].ad_id);
+      } catch (e) {
+        box.innerHTML = `<div class="text-rose-400 text-sm p-4 bg-rose-950/30 rounded-xl">${esc(e.message)}</div>`;
+      }
+    }
+
+    function renderBdTable(rows, keyCols, keyLabels) {
+      if (!rows.length) return `<div class="text-slate-500 py-3">ยังไม่มีข้อมูลในช่วงเวลานี้</div>`;
+      return `<table class="w-full text-left border-collapse">
+        <thead><tr class="border-b border-slate-800 text-slate-400">
+          ${keyLabels.map(l => `<th class="py-1.5 pr-2">${l}</th>`).join("")}
+          <th class="py-1.5 px-2 text-right">จ่าย(บ.)</th>
+          <th class="py-1.5 px-2 text-right">เห็น</th>
+          <th class="py-1.5 px-2 text-right">Out</th>
+          <th class="py-1.5 px-2 text-right">LPV</th>
+          <th class="py-1.5 pl-2 text-right text-emerald-400">Shopee</th>
+        </tr></thead>
+        <tbody>
+          ${rows.map(r => `<tr class="border-b border-slate-800/60 hover:bg-slate-800/40">
+            ${keyCols.map(k => `<td class="py-1.5 pr-2 font-medium">${esc(r[k])}</td>`).join("")}
+            <td class="py-1.5 px-2 text-right text-orange-300">${r.spend_thb.toFixed(2)}</td>
+            <td class="py-1.5 px-2 text-right">${r.impressions}</td>
+            <td class="py-1.5 px-2 text-right text-sky-300">${r.outbound_clicks}</td>
+            <td class="py-1.5 px-2 text-right">${r.landing_page_views}</td>
+            <td class="py-1.5 pl-2 text-right font-bold ${r.initiate_checkout > 0 ? "text-emerald-400" : "text-slate-500"}">${r.initiate_checkout}</td>
+          </tr>`).join("")}
+        </tbody>
+      </table>`;
+    }
+
+    async function loadBreakdowns(adId) {
+      currentSelectedAdId = adId;
+      const preset = document.getElementById("adsDatePreset").value;
+      const bdBox = document.getElementById("adsBreakdowns");
+      bdBox.classList.remove("hidden");
+      try {
+        const bd = await api(`/api/ads/breakdowns?ad_id=${adId}&date_preset=${preset}`);
+        const w = bd.warnings || {};
+        const ln = w.late_night_22_00 || {};
+        document.getElementById("adsWarnings").innerHTML = `
+          <div class="grid grid-cols-1 md:grid-cols-2 gap-3">
+            <div class="p-3 rounded-xl border text-xs ${w.senior_over_50_pct ? "bg-rose-950/40 border-rose-500/40 text-rose-200" : "bg-slate-900 border-slate-800 text-slate-300"}">
+              ${w.senior_over_50_pct ? "🚨 <b>แจ้งเตือนงบไหลไปอายุ 55–65+:</b>" : "👥 <b>สัดส่วนงบกลุ่มอายุ 55–65+:</b>"} ใช้ไป <b>฿${w.senior_spend_thb} (${w.senior_share_pct}%)</b>
+              ${w.senior_over_50_pct ? " — ถ้ายอดกดไป Shopee เป็น 0 แนะนำล็อกอายุใน Ads Manager เหลือ 25–54 ปี" : ""}
+            </div>
+            <div class="p-3 rounded-xl bg-slate-900 border border-slate-800 text-xs text-slate-300">
+              🌙 <b>สถิติช่วงดึก 22:00–00:00 น.:</b> จ่ายไป <b>฿${ln.spend_thb || 0}</b> | Outbound <b>${ln.outbound_clicks || 0}</b> | กดไป Shopee <b class="text-emerald-400">${ln.initiate_checkout || 0}</b>
+            </div>
+          </div>
+        `;
+        document.getElementById("bdAgeTable").innerHTML = renderBdTable(bd.age_gender, ["age","gender"], ["อายุ","เพศ"]);
+        document.getElementById("bdPlaceTable").innerHTML = renderBdTable(bd.placements, ["publisher_platform","platform_position"], ["แพลตฟอร์ม","ตำแหน่ง"]);
+        document.getElementById("bdHourlyTable").innerHTML = renderBdTable(bd.hourly, ["hourly_stats_aggregated_by_advertiser_time_zone"], ["ช่วงเวลา"]);
+      } catch (e) {
+        toast(e.message, true);
+      }
+    }
+
+    async function runAiAnalyzeAd(adId) {
+      const preset = document.getElementById("adsDatePreset").value;
+      const box = document.getElementById("adsAiVerdict");
+      box.classList.remove("hidden");
+      box.innerHTML = `<div class="text-sm text-indigo-300">🤖 Gemini กำลังวิเคราะห์ข้อมูลทั้งหมด + Breakdown...</div>`;
+      try {
+        const res = await api("/api/ads/analyze-ai", {
+          method: "POST",
+          headers: {"Content-Type":"application/json"},
+          body: JSON.stringify({ ad_id: adId, date_preset: preset }),
+        });
+        const steps = (res.next_steps_in_ads_manager || []).map(s => `<li>${esc(s)}</li>`).join("");
+        box.innerHTML = `
+          <div class="flex items-center gap-2"><span class="px-2.5 py-0.5 rounded-full bg-indigo-500 text-white text-xs font-bold">${esc(res.verdict)}</span><h4 class="font-bold text-white">${esc(res.headline)}</h4></div>
+          <div class="text-xs text-slate-300 space-y-1">
+            <p><b>📊 Funnel:</b> ${esc(res.funnel_diagnosis)}</p>
+            <p><b>👥 กลุ่มเป้าหมาย &amp; Placement:</b> ${esc(res.audience_placement_advice)}</p>
+            <p><b>🌙 ช่วงดึก 22:00-00:00:</b> ${esc(res.late_night_advice)}</p>
+            <div class="pt-1"><b>✅ สิ่งที่ควรกดใน Ads Manager:</b><ul class="list-disc pl-5 mt-1 space-y-0.5">${steps}</ul></div>
+          </div>
+        `;
+      } catch (e) {
+        box.innerHTML = `<div class="text-rose-400 text-sm">${esc(e.message)}</div>`;
+      }
+    }
+
+    // --- TAB 4: ROI ---
+    async function loadRoi() {
+      if (!document.getElementById("roiDate").value) {
+        document.getElementById("roiDate").value = new Date().toISOString().slice(0,10);
+      }
+      const data = await api("/api/roi/summary");
+      const profitColor = data.net_profit_thb >= 0 ? "text-emerald-400" : "text-rose-400";
+      document.getElementById("roiKpis").innerHTML = `
+        <div class="bg-slate-900 border border-slate-800 rounded-2xl p-4"><div class="text-xs text-slate-400">ค่าแอด Meta รวม</div><div class="text-xl font-bold text-orange-400 mt-1">฿${data.total_ad_spend_thb.toLocaleString()}</div></div>
+        <div class="bg-slate-900 border border-slate-800 rounded-2xl p-4"><div class="text-xs text-slate-400">ค่าคอม Shopee รวม (${data.total_orders} ออเดอร์)</div><div class="text-xl font-bold text-sky-400 mt-1">฿${data.total_commission_thb.toLocaleString()}</div></div>
+        <div class="bg-slate-900 border border-slate-800 rounded-2xl p-4"><div class="text-xs text-slate-400">กำไรสุทธิ (Net Profit)</div><div class="text-xl font-bold ${profitColor} mt-1">฿${data.net_profit_thb.toLocaleString()}</div></div>
+        <div class="bg-slate-900 border border-slate-800 rounded-2xl p-4"><div class="text-xs text-slate-400">ROAS (ค่าคอม / ค่าแอด)</div><div class="text-xl font-bold text-amber-300 mt-1">${data.roas !== null ? data.roas + "x" : "—"}</div></div>
+      `;
+      const rows = data.entries || [];
+      document.getElementById("roiTable").innerHTML = rows.length ? `
+        <table class="w-full text-left">
+          <thead><tr class="border-b border-slate-800 text-slate-400"><th class="py-2">วันที่</th><th>sub_id</th><th class="text-right">ออเดอร์</th><th class="text-right">ยอดขาย</th><th class="text-right">ค่าคอมฯ</th><th>หมายเหตุ</th><th></th></tr></thead>
+          <tbody>
+            ${rows.map(r => `<tr class="border-b border-slate-800/60">
+              <td class="py-2">${esc(r.entry_date)}</td>
+              <td class="mono text-sky-300">${esc(r.sub_id)}</td>
+              <td class="text-right">${r.orders_count}</td>
+              <td class="text-right">฿${r.gross_sales_thb.toFixed(2)}</td>
+              <td class="text-right text-emerald-400 font-bold">฿${r.commission_thb.toFixed(2)}</td>
+              <td class="text-slate-400 pl-2">${esc(r.notes)}</td>
+              <td class="text-right"><button onclick="delRoi(${r.id})" class="text-rose-400 hover:underline">ลบ</button></td>
+            </tr>`).join("")}
+          </tbody>
+        </table>` : `<div class="text-slate-500">ยังไม่มีข้อมูลยอดขาย — เพิ่มข้อมูลหรืออัปโหลด CSV ด้านบนได้เลย</div>`;
+    }
+
+    async function addRoiEntry() {
+      await api("/api/roi/entry", {
+        method: "POST",
+        headers: {"Content-Type":"application/json"},
+        body: JSON.stringify({
+          entry_date: document.getElementById("roiDate").value,
+          sub_id: document.getElementById("roiSubId").value,
+          orders_count: Number(document.getElementById("roiOrders").value || 0),
+          gross_sales_thb: Number(document.getElementById("roiSales").value || 0),
+          commission_thb: Number(document.getElementById("roiComm").value || 0),
+          notes: document.getElementById("roiNotes").value,
+        }),
+      });
+      toast("บันทึกยอดค่าคอมแล้ว ✅");
+      loadRoi();
+    }
+
+    async function delRoi(id) {
+      await api(`/api/roi/entry/${id}`, { method: "DELETE" });
+      loadRoi();
+    }
+
+    async function uploadRoiCsv() {
+      const f = document.getElementById("roiCsvFile").files[0];
+      if (!f) return toast("เลือกไฟล์ .csv ก่อน", true);
+      const fd = new FormData();
+      fd.append("file", f);
+      const res = await api("/api/roi/upload-csv", { method: "POST", body: fd });
+      toast(`นำเข้าจาก CSV สำเร็จ ${res.imported} รายการ!`);
+      loadRoi();
+    }
+
+    // --- TAB 5: AUTOMATION ---
+    async function loadAutomation() {
+      const data = await api("/api/automation/status");
+      document.getElementById("autoRules").innerHTML = `
+        <div class="space-y-1.5">
+          ${(data.rules || []).map(r => `<div class="p-2.5 rounded-xl bg-slate-800/70 flex justify-between items-center">
+            <div><div class="font-semibold text-white">${esc(r.name)}</div><div class="text-slate-400">ID: ${esc(r.id)} • Action: ${esc(r.execution_spec?.execution_type)}</div></div>
+            <span class="px-2 py-0.5 rounded-full text-[11px] ${r.status === "ENABLED" ? "bg-emerald-500/20 text-emerald-300" : "bg-slate-700 text-slate-300"}">${esc(r.status)}</span>
+          </div>`).join("")}
+        </div>
+        <div class="pt-2 space-y-1">
+          ${(data.pixels || []).map(px => `<div class="text-xs text-slate-300">📡 Pixel: <b>${esc(px.name)}</b> (${esc(px.id)}) — ยิงล่าสุด: ${esc(px.last_fired_time || "—")}</div>`).join("")}
+        </div>
+      `;
+      document.getElementById("autoActivities").innerHTML = (data.activities || []).map(act => `
+        <div class="p-2 rounded-lg bg-slate-800/50 border border-slate-800">
+          <div class="flex justify-between text-slate-400"><span>${esc(act.actor_name)} (${esc(act.event_type)})</span><span>${esc(act.event_time)}</span></div>
+          <div class="text-slate-200">${esc(act.object_name)}</div>
+        </div>
+      `).join("");
+      document.getElementById("botLogBox").textContent = (data.bot_log_tail || []).join("\n") || "(ยังไม่มี Log)";
+      document.getElementById("adsLogBox").textContent = (data.ads_log_tail || []).join("\n") || "(ยังไม่มี Log)";
+    }
+
+    async function sendTelegramNow() {
+      const res = await api("/api/automation/telegram-report", { method: "POST" });
+      toast("ส่งรายงานเข้า Telegram แล้ว ✅");
+    }
+
+    async function runAppNow() {
+      const res = await api("/api/automation/run-app", { method: "POST" });
+      toast(res.message);
+      setTimeout(loadAutomation, 2000);
+    }
+
+    checkAuth();
+  </script>
+</body>
+</html>

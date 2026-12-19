@@ -4,3 +4,6 @@ python-dotenv==1.0.1
 requests==2.32.3
 tweepy
 playwright>=1.40.0
+fastapi
+uvicorn
+python-multipart
