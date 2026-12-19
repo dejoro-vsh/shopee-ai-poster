@@ -15,6 +15,22 @@
   <!-- Toast -->
   <div id="toast" class="fixed bottom-5 right-5 z-50 hidden bg-emerald-600 text-white px-4 py-2.5 rounded-xl shadow-xl text-sm font-medium"></div>
 
+  <!-- Cookie Modal -->
+  <div id="cookieModal" class="hidden fixed inset-0 z-50 bg-slate-950/90 flex items-center justify-center p-4">
+    <div class="bg-slate-900 border border-slate-800 rounded-2xl p-6 w-full max-w-lg shadow-2xl space-y-3">
+      <div class="flex justify-between items-center">
+        <h2 class="text-lg font-bold text-white">🍪 ตั้งค่า Cookie ของ affiliate.shopee.co.th</h2>
+        <button onclick="document.getElementById('cookieModal').classList.add('hidden')" class="text-slate-400 hover:text-white">✕</button>
+      </div>
+      <p class="text-xs text-slate-400">เปิด Chrome ที่ล็อกอิน <code class="text-sky-300">affiliate.shopee.co.th</code> → กด F12 (Network) → กดรีเฟรช → คัดลอกค่า <code class="text-amber-300">Cookie:</code> มาวางที่นี่ เพื่อดึงค่าคอมมิชชันจริง 100% จากระบบ Shopee โดยตรง</p>
+      <textarea id="affCookieInput" rows="4" placeholder="วาง Cookie string ที่นี่..." class="w-full px-3 py-2 rounded-xl bg-slate-800 border border-slate-700 text-xs mono text-white"></textarea>
+      <div class="flex justify-end gap-2">
+        <button onclick="document.getElementById('cookieModal').classList.add('hidden')" class="px-4 py-2 rounded-xl bg-slate-800 text-slate-300 text-xs">ยกเลิก</button>
+        <button onclick="saveAffiliateCookie()" class="px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-semibold">💾 บันทึก Cookie</button>
+      </div>
+    </div>
+  </div>
+
   <!-- Auth Gate -->
   <div id="authGate" class="hidden fixed inset-0 z-50 bg-slate-950/95 flex items-center justify-center p-4">
     <div class="bg-slate-900 border border-slate-800 rounded-2xl p-6 w-full max-w-sm shadow-2xl">
@@ -58,23 +74,33 @@
     <section id="panel-hunter" class="space-y-4">
       <div class="bg-slate-900 border border-slate-800 rounded-2xl p-4 space-y-3">
         <div class="flex flex-wrap items-center justify-between gap-3">
-          <div class="flex gap-2">
-            <button onclick="setHunterMode('db')" id="hm-db" class="px-3.5 py-1.5 rounded-lg text-sm font-semibold bg-orange-600 text-white">💎 คลัง Neon DB (มีค่าคอมฯ)</button>
-            <button onclick="setHunterMode('rapid')" id="hm-rapid" class="px-3.5 py-1.5 rounded-lg text-sm font-semibold bg-slate-800 text-slate-300 border border-slate-700">🔥 RapidAPI สด (Trending + Flash Sale)</button>
+          <div class="flex flex-wrap gap-2">
+            <button onclick="setHunterMode('db')" id="hm-db" class="px-3.5 py-1.5 rounded-lg text-sm font-semibold bg-orange-600 text-white">💎 คลัง Neon DB</button>
+            <button onclick="setHunterMode('local')" id="hm-local" class="px-3.5 py-1.5 rounded-lg text-sm font-semibold bg-slate-800 text-slate-300 border border-slate-700">📦 คลัง Mac CSV</button>
+            <button onclick="setHunterMode('rapid')" id="hm-rapid" class="px-3.5 py-1.5 rounded-lg text-sm font-semibold bg-slate-800 text-slate-300 border border-slate-700">🔥 RapidAPI สด</button>
           </div>
-          <div class="flex items-center gap-2">
+          <div class="flex flex-wrap items-center gap-2">
             <span id="rapidQuotaBadge" class="hidden text-xs px-2.5 py-1 rounded-lg bg-slate-800 text-amber-300 border border-amber-500/30"></span>
-            <button onclick="loadHunter(true)" id="refreshRapidBtn" class="hidden text-xs px-3 py-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-500 text-white font-medium">🔄 ดึงข้อมูลสดจาก Shopee (ใช้ 2 calls)</button>
-            <button onclick="runAiProductPicks()" class="text-xs px-3.5 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white font-semibold">🤖 ให้ AI คัด Top 5 + Hook 3 วิ</button>
+            <button onclick="rebuildLocalCatalog()" id="rebuildLocalBtn" class="hidden text-xs px-3 py-1.5 rounded-lg bg-purple-600 hover:bg-purple-500 text-white font-medium">🔄 อัปเดตจากโฟลเดอร์ feed/</button>
+            <button onclick="loadHunter(true)" id="refreshRapidBtn" class="hidden text-xs px-3 py-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-500 text-white font-medium">🔄 ดึงสด Shopee (2 calls)</button>
+            <button onclick="enrichWithRapid()" id="enrichRapidBtn" class="hidden text-xs px-3 py-1.5 rounded-lg bg-amber-600 hover:bg-amber-500 text-white font-semibold">💰 เช็กค่าคอม + ขาย/เดือน (1 call/20 ตัว)</button>
+            <button onclick="enrichWithCookie()" id="enrichCookieBtn" class="hidden text-xs px-3 py-1.5 rounded-lg bg-sky-600 hover:bg-sky-500 text-white font-semibold">🎯 เช็กค่าคอมจริง (Cookie)</button>
+            <button onclick="openCookieModal()" id="cookieSetBtn" class="hidden text-xs px-2.5 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 border border-slate-700 text-slate-300">🍪 ตั้ง Cookie</button>
+            <button onclick="runAiProductPicks()" class="text-xs px-3.5 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white font-semibold">🤖 AI คัด Top 5</button>
           </div>
         </div>
 
+        <div id="localCatalogMeta" class="hidden text-xs text-slate-300 bg-slate-800/60 border border-slate-700 rounded-xl px-3 py-2 flex flex-wrap items-center justify-between gap-2"></div>
+
         <!-- Filters -->
-        <div class="grid grid-cols-2 md:grid-cols-6 gap-2.5 pt-2">
+        <div class="grid grid-cols-2 md:grid-cols-7 gap-2.5 pt-1">
           <input id="fKeyword" type="text" placeholder="ค้นหาชื่อสินค้า..." class="col-span-2 md:col-span-2 px-3 py-2 rounded-xl bg-slate-800 border border-slate-700 text-sm" />
+          <select id="fCategory" class="hidden px-3 py-2 rounded-xl bg-slate-800 border border-slate-700 text-sm"><option value="">ทุกหมวดหมู่</option></select>
           <input id="fMinPrice" type="number" value="199" placeholder="ราคาขั้นต่ำ" class="px-3 py-2 rounded-xl bg-slate-800 border border-slate-700 text-sm" title="ราคาขั้นต่ำ (บาท)" />
           <input id="fMaxPrice" type="number" value="1500" placeholder="ราคาสูงสุด" class="px-3 py-2 rounded-xl bg-slate-800 border border-slate-700 text-sm" title="ราคาสูงสุด (บาท)" />
           <input id="fMinComm" type="number" value="45" placeholder="คอมขั้นต่ำ(บ.)" class="px-3 py-2 rounded-xl bg-slate-800 border border-slate-700 text-sm" title="ค่าคอมมิชชันขั้นต่ำ (บาท)" />
+          <input id="fMinSold" type="number" value="100" placeholder="ยอดขายขั้นต่ำ" class="hidden px-3 py-2 rounded-xl bg-slate-800 border border-slate-700 text-sm" title="ยอดขายขั้นต่ำ (ชิ้น)" />
+          <select id="fSortBy" class="hidden px-3 py-2 rounded-xl bg-slate-800 border border-slate-700 text-sm"><option value="sold">เรียง: ขายดีสุด</option><option value="commission">เรียง: ค่าคอมสูงสุด</option></select>
           <button onclick="loadHunter(false)" class="px-4 py-2 rounded-xl bg-orange-600 hover:bg-orange-500 text-white text-sm font-semibold">🔍 ค้นหา / กรอง</button>
         </div>
       </div>
@@ -310,10 +336,26 @@
     // --- TAB 1: HUNTER ---
     function setHunterMode(mode) {
       hunterMode = mode;
-      document.getElementById("hm-db").className = mode === "db" ? "px-3.5 py-1.5 rounded-lg text-sm font-semibold bg-orange-600 text-white" : "px-3.5 py-1.5 rounded-lg text-sm font-semibold bg-slate-800 text-slate-300 border border-slate-700";
-      document.getElementById("hm-rapid").className = mode === "rapid" ? "px-3.5 py-1.5 rounded-lg text-sm font-semibold bg-orange-600 text-white" : "px-3.5 py-1.5 rounded-lg text-sm font-semibold bg-slate-800 text-slate-300 border border-slate-700";
+      const activeCls = "px-3.5 py-1.5 rounded-lg text-sm font-semibold bg-orange-600 text-white";
+      const idleCls = "px-3.5 py-1.5 rounded-lg text-sm font-semibold bg-slate-800 text-slate-300 border border-slate-700";
+      document.getElementById("hm-db").className = mode === "db" ? activeCls : idleCls;
+      document.getElementById("hm-local").className = mode === "local" ? activeCls : idleCls;
+      document.getElementById("hm-rapid").className = mode === "rapid" ? activeCls : idleCls;
+
       document.getElementById("refreshRapidBtn").classList.toggle("hidden", mode !== "rapid");
-      document.getElementById("fMinComm").disabled = (mode === "rapid");
+      document.getElementById("rebuildLocalBtn").classList.toggle("hidden", mode !== "local");
+      document.getElementById("localCatalogMeta").classList.toggle("hidden", mode !== "local");
+      document.getElementById("fCategory").classList.toggle("hidden", mode !== "local");
+      document.getElementById("fMinSold").classList.toggle("hidden", mode !== "local");
+      document.getElementById("fSortBy").classList.toggle("hidden", mode !== "local");
+
+      const showEnrich = (mode === "local" || mode === "rapid");
+      document.getElementById("enrichRapidBtn").classList.toggle("hidden", !showEnrich);
+      document.getElementById("enrichCookieBtn").classList.toggle("hidden", !showEnrich);
+      document.getElementById("cookieSetBtn").classList.toggle("hidden", !showEnrich);
+      document.getElementById("fMinComm").classList.toggle("hidden", mode === "rapid");
+      if (mode === "local") document.getElementById("fMinComm").value = 0;
+      if (mode === "db" && Number(document.getElementById("fMinComm").value) === 0) document.getElementById("fMinComm").value = 45;
       loadHunter(false);
     }
 
@@ -323,17 +365,38 @@
       try {
         const minP = document.getElementById("fMinPrice").value || 199;
         const maxP = document.getElementById("fMaxPrice").value || 1500;
-        const minC = document.getElementById("fMinComm").value || 45;
+        const minC = document.getElementById("fMinComm").value || 0;
         const kw = encodeURIComponent(document.getElementById("fKeyword").value || "");
         let data;
         if (hunterMode === "db") {
-          data = await api(`/api/products/db?q=${kw}&min_price=${minP}&max_price=${maxP}&min_comm=${minC}&limit=36`);
+          data = await api(`/api/products/db?q=${kw}&min_price=${minP}&max_price=${maxP}&min_comm=${minC || 45}&limit=36`);
           document.getElementById("rapidQuotaBadge").classList.add("hidden");
+        } else if (hunterMode === "local") {
+          const cat = encodeURIComponent(document.getElementById("fCategory").value || "");
+          const minSold = document.getElementById("fMinSold").value || 50;
+          const sortBy = document.getElementById("fSortBy").value || "sold";
+          data = await api(`/api/catalog/local?q=${kw}&category=${cat}&min_price=${minP}&max_price=${maxP}&min_sold=${minSold}&min_comm=${minC}&sort_by=${sortBy}&limit=40`);
+          document.getElementById("rapidQuotaBadge").classList.add("hidden");
+          const catSel = document.getElementById("fCategory");
+          const prevCat = catSel.value;
+          if ((data.categories || []).length) {
+            catSel.innerHTML = `<option value="">ทุกหมวดหมู่</option>` + data.categories.map(c => `<option value="${esc(c)}" ${c === prevCat ? "selected" : ""}>${esc(c)}</option>`).join("");
+          }
+          const metaEl = document.getElementById("localCatalogMeta");
+          const filesTxt = (data.feed_files || []).map(f => `${f.name} (${f.size_mb} MB)`).join(", ") || "ยังไม่พบไฟล์ .csv ใน feed/";
+          const st = data.index_status || {};
+          metaEl.innerHTML = `
+            <div>📦 <b>คลังใน Mac:</b> ${Number(data.total_items || 0).toLocaleString()} รายการ ${data.last_indexed_at ? `• อัปเดตเมื่อ ${esc(data.last_indexed_at.slice(0,16).replace("T"," "))}` : ""}</div>
+            <div class="text-slate-400">ไฟล์ใน feed/: ${esc(filesTxt)} ${st.state === "running" ? `<span class="text-amber-300 font-bold">⏳ กำลังสแกน ${Number(st.scanned_rows||0).toLocaleString()} แถว...</span>` : ""}</div>
+          `;
+          if (!data.exists && (data.feed_files || []).length) {
+            metaEl.innerHTML += `<div class="w-full text-amber-300">💡 พบไฟล์ CSV ใน feed/ แล้ว — กดปุ่ม <b>🔄 อัปเดตจากโฟลเดอร์ feed/</b> ด้านบนเพื่อสร้างฐานข้อมูล SQLite</div>`;
+          }
         } else {
           data = await api(`/api/products/rapid?min_price=${minP}&max_price=${maxP}&refresh=${refreshRapid}`);
           if (data.remaining_calls) {
             const qb = document.getElementById("rapidQuotaBadge");
-            qb.textContent = `RapidAPI คงเหลือ ${data.remaining_calls}/1,000 calls`;
+            qb.textContent = `Omkar RapidAPI เหลือ ${data.remaining_calls}/1,000`;
             qb.classList.remove("hidden");
           }
         }
@@ -344,13 +407,122 @@
       }
     }
 
+    async function rebuildLocalCatalog() {
+      try {
+        await api("/api/catalog/rebuild?force=true", { method: "POST" });
+        toast("เริ่มสแกนไฟล์ CSV ใน feed/ ลง SQLite บน Mac แล้ว...");
+        const timer = setInterval(async () => {
+          try {
+            const st = await api("/api/catalog/status");
+            const idx = st.index_status || {};
+            const metaEl = document.getElementById("localCatalogMeta");
+            if (idx.state === "running") {
+              metaEl.innerHTML = `<div class="text-amber-300 font-semibold">⏳ กำลังนำเข้า ${esc(idx.current_file || "")} — สแกนแล้ว ${Number(idx.scanned_rows||0).toLocaleString()} แถว / เข้าคลัง ${Number(idx.indexed_rows||0).toLocaleString()} รายการ (${idx.elapsed_sec || 0}s)</div>`;
+            } else {
+              clearInterval(timer);
+              if (idx.state === "done") {
+                toast(`อัปเดตคลัง Mac สำเร็จ ${Number(idx.indexed_rows||0).toLocaleString()} รายการ! ✅`);
+                loadHunter(false);
+              } else if (idx.state === "error") {
+                toast(idx.message || "เกิดข้อผิดพลาด", true);
+              }
+            }
+          } catch (e) { clearInterval(timer); }
+        }, 2500);
+      } catch (e) {
+        toast(e.message, true);
+      }
+    }
+
+    function _applyEnrichedToCards(enrichedItems) {
+      const map = {};
+      (enrichedItems || []).forEach(e => { map[String(e.item_id)] = e; });
+      currentHunterItems = currentHunterItems.map(c => {
+        const hit = map[String(c.item_id)];
+        if (!hit) return c;
+        return {
+          ...c,
+          monthly_sold: hit.monthly_sold || c.monthly_sold,
+          sold: hit.sold || c.sold,
+          commission_thb: hit.commission_thb,
+          commission_rate_pct: hit.commission_rate_pct,
+          comm_source: hit.comm_source,
+        };
+      });
+      renderHunterItems(currentHunterItems);
+    }
+
+    async function enrichWithRapid() {
+      const targets = currentHunterItems.filter(c => !c.commission_thb).slice(0, 20);
+      const batch = targets.length ? targets : currentHunterItems.slice(0, 20);
+      if (!batch.length) return toast("ไม่มีรายการให้เช็ก", true);
+      const btn = document.getElementById("enrichRapidBtn");
+      btn.disabled = true; btn.textContent = "⏳ กำลังเช็กค่าคอม (RapidAPI)...";
+      try {
+        const res = await api("/api/products/enrich-rapid", {
+          method: "POST",
+          headers: {"Content-Type":"application/json"},
+          body: JSON.stringify({ items: batch }),
+        });
+        _applyEnrichedToCards(res.items);
+        toast(`อัปเดตค่าคอม + ยอดขาย/เดือน สำเร็จ ${res.count} รายการ! (เหลือ ${res.remaining_calls || "?"} calls)`);
+      } catch (e) {
+        toast(e.message, true);
+      } finally {
+        btn.disabled = false; btn.textContent = "💰 เช็กค่าคอม + ขาย/เดือน (1 call/20 ตัว)";
+      }
+    }
+
+    function openCookieModal() {
+      document.getElementById("cookieModal").classList.remove("hidden");
+    }
+
+    async function saveAffiliateCookie() {
+      const cookie = document.getElementById("affCookieInput").value.trim();
+      if (!cookie) return toast("กรุณาวาง Cookie ก่อน", true);
+      await api("/api/settings/affiliate-cookie", {
+        method: "POST",
+        headers: {"Content-Type":"application/json"},
+        body: JSON.stringify({ cookie }),
+      });
+      document.getElementById("cookieModal").classList.add("hidden");
+      toast("บันทึก Cookie สำเร็จ! กดปุ่ม 🎯 เช็กค่าคอมจริง ได้เลย ✅");
+    }
+
+    async function enrichWithCookie() {
+      const targets = currentHunterItems.slice(0, 15);
+      if (!targets.length) return toast("ไม่มีรายการให้เช็ก", true);
+      const btn = document.getElementById("enrichCookieBtn");
+      btn.disabled = true; btn.textContent = "⏳ กำลังดึงเรตจริง...";
+      try {
+        const res = await api("/api/products/enrich-cookie", {
+          method: "POST",
+          headers: {"Content-Type":"application/json"},
+          body: JSON.stringify({ items: targets }),
+        });
+        _applyEnrichedToCards(res.items);
+        toast(`ดึงค่าคอมมิชชันจริงจาก Shopee Affiliate สำเร็จ ${res.count} รายการ! ✅`);
+      } catch (e) {
+        if (e.message.includes("Cookie")) openCookieModal();
+        toast(e.message, true);
+      } finally {
+        btn.disabled = false; btn.textContent = "🎯 เช็กค่าคอมจริง (Cookie)";
+      }
+    }
+
     function renderHunterItems(items) {
       const box = document.getElementById("hunterList");
       if (!items.length) {
-        box.innerHTML = `<div class="col-span-full text-slate-400 text-sm py-8 text-center">ไม่พบสินค้าที่ตรงเงื่อนไข ลองขยายช่วงราคาหรือลดค่าคอมขั้นต่ำ</div>`;
+        box.innerHTML = `<div class="col-span-full text-slate-400 text-sm py-8 text-center">ไม่พบสินค้าที่ตรงเงื่อนไข ลองขยายช่วงราคาหรือลดยอดขายขั้นต่ำ</div>`;
         return;
       }
-      box.innerHTML = items.map((c, idx) => `
+      box.innerHTML = items.map((c, idx) => {
+        let commHtml = `<div class="text-[11px] text-amber-400 mt-1">⚠️ ยังไม่เช็กค่าคอม (กดปุ่ม 💰/🎯 ด้านบน)</div>`;
+        if (c.commission_thb) {
+          const isEst = c.comm_source === "rapidapi_est";
+          commHtml = `<div class="text-xs font-semibold ${isEst ? "text-amber-300" : "text-emerald-400"} mt-1">💰 ${isEst ? "~" : ""}คอม ฿${c.commission_thb} (${c.commission_rate_pct || 0}%${isEst ? " Est." : " จริง"})</div>`;
+        }
+        return `
         <div class="bg-slate-900 border border-slate-800 rounded-2xl p-3.5 flex flex-col justify-between gap-3 hover:border-slate-700 transition">
           <div class="flex gap-3">
             <img src="${esc(c.image_url)}" onerror="this.style.display='none'" class="w-20 h-20 rounded-xl object-cover bg-slate-800 shrink-0" />
@@ -364,9 +536,10 @@
                 <span class="text-orange-400 font-bold">฿${Number(c.price_thb).toLocaleString()}</span>
                 <span>⭐ ${c.rating}</span>
                 <span>ขาย ${Number(c.sold || 0).toLocaleString()}</span>
+                ${c.monthly_sold ? `<span class="text-sky-300">เดือนนี้ ${Number(c.monthly_sold).toLocaleString()}</span>` : ""}
                 ${c.reviews ? `<span>รีวิว ${Number(c.reviews).toLocaleString()}</span>` : ""}
               </div>
-              ${c.commission_thb ? `<div class="text-xs font-semibold text-emerald-400 mt-1">💰 คอม ฿${c.commission_thb} (${c.commission_rate_pct || 0}%)</div>` : `<div class="text-[11px] text-amber-400 mt-1">⚠️ เช็กเรตคอมใน affiliate.shopee.co.th</div>`}
+              ${commHtml}
             </div>
           </div>
           <div class="flex gap-2">
@@ -374,7 +547,8 @@
             <button onclick="sendToStudio(${idx})" class="flex-1 text-xs py-2 rounded-xl bg-orange-600 hover:bg-orange-500 text-white font-semibold">✍️ ปั้นชุดยิง Ads ➡️</button>
           </div>
         </div>
-      `).join("");
+      `;
+      }).join("");
     }
 
     function sendToStudio(idx) {

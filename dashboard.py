@@ -4,11 +4,14 @@ import io
 import json
 import os
 import re
+import sqlite3
 import subprocess
 import sys
+import threading
 from datetime import datetime, timezone
 from typing import Dict, List, Optional
 
+import requests
 from dotenv import load_dotenv
 from fastapi import FastAPI, File, Form, HTTPException, Request, UploadFile
 from fastapi.responses import HTMLResponse, JSONResponse
@@ -35,6 +38,14 @@ from find_ad_winners import (
     find_db_winners,
     load_db_products_map,
     normalize_rapid_item,
+)
+from local_catalog import (
+    LOCAL_DB_PATH,
+    get_index_status,
+    list_feed_csvs,
+    query_local_catalog,
+    rebuild_local_catalog,
+    upsert_commission_cache,
 )
 from publish_manual_review import fetch_or_build_product
 from publisher import BlogPublisher
@@ -74,6 +85,14 @@ class LoginRequest(BaseModel):
 
 class AiPickRequest(BaseModel):
     candidates: List[dict]
+
+
+class EnrichItemsRequest(BaseModel):
+    items: List[dict]
+
+
+class AffiliateCookieRequest(BaseModel):
+    cookie: str
 
 
 class StudioGenerateRequest(BaseModel):
@@ -228,6 +247,41 @@ def api_products_db(
     return {"total_in_db": len(db_rows), "count": len(winners), "items": winners}
 
 
+_rebuild_lock = threading.Lock()
+
+
+def _merge_local_comm_cache(items: List[dict]):
+    """Overlay cached commissions & monthly_sold from local_catalog.db onto API items."""
+    if not items or not os.path.exists(LOCAL_DB_PATH):
+        return
+    try:
+        conn = sqlite3.connect(LOCAL_DB_PATH, timeout=10)
+        conn.row_factory = sqlite3.Row
+        ids = [str(it.get("item_id")) for it in items if it.get("item_id")]
+        if not ids:
+            conn.close()
+            return
+        placeholders = ",".join("?" for _ in ids)
+        rows = conn.execute(
+            f"SELECT item_id, monthly_sold, commission_thb, commission_rate_pct, comm_source FROM products WHERE item_id IN ({placeholders})",
+            ids,
+        ).fetchall()
+        conn.close()
+        by_id = {str(r["item_id"]): r for r in rows}
+        for it in items:
+            r = by_id.get(str(it.get("item_id")))
+            if not r:
+                continue
+            if r["monthly_sold"] and not it.get("monthly_sold"):
+                it["monthly_sold"] = int(r["monthly_sold"])
+            if r["commission_thb"] is not None and not it.get("commission_thb"):
+                it["commission_thb"] = round(float(r["commission_thb"]), 2)
+                it["commission_rate_pct"] = round(float(r["commission_rate_pct"] or 0), 2)
+                it["comm_source"] = r["comm_source"]
+    except Exception:
+        pass
+
+
 @app.get("/api/products/rapid")
 def api_products_rapid(
     request: Request,
@@ -252,16 +306,221 @@ def api_products_rapid(
             max_price=max_price,
             min_rating=min_rating,
             min_reviews=min_reviews,
-        )
+        )[:40]
+        _merge_local_comm_cache(winners)
         return {
             "remaining_calls": client.remaining_calls,
             "trending_total": len(trending_raw),
             "flash_total": len(flash_raw),
             "count": len(winners),
-            "items": winners[:40],
+            "items": winners,
         }
     except Exception as e:
         raise HTTPException(status_code=500, detail=str(e))
+
+
+@app.get("/api/catalog/local")
+def api_catalog_local(
+    request: Request,
+    q: str = "",
+    category: str = "",
+    min_price: float = 199.0,
+    max_price: float = 1500.0,
+    min_sold: int = 50,
+    min_rating: float = 4.7,
+    min_comm: float = 0.0,
+    sort_by: str = "sold",
+    limit: int = 40,
+):
+    _require_auth(request)
+    return query_local_catalog(
+        q=q,
+        category=category,
+        min_price=min_price,
+        max_price=max_price,
+        min_sold=min_sold,
+        min_rating=min_rating,
+        min_comm=min_comm,
+        sort_by=sort_by,
+        limit=limit,
+    )
+
+
+@app.get("/api/catalog/status")
+def api_catalog_status(request: Request):
+    _require_auth(request)
+    return {"feed_files": list_feed_csvs(), "index_status": get_index_status()}
+
+
+@app.post("/api/catalog/rebuild")
+def api_catalog_rebuild(request: Request, force: bool = True):
+    _require_auth(request)
+    if _rebuild_lock.locked():
+        return {"ok": True, "already_running": True, "index_status": get_index_status()}
+
+    def _worker():
+        with _rebuild_lock:
+            rebuild_local_catalog(force=force)
+
+    threading.Thread(target=_worker, daemon=True).start()
+    return {"ok": True, "started": True}
+
+
+@app.post("/api/products/enrich-rapid")
+def api_products_enrich_rapid(request: Request, payload: EnrichItemsRequest):
+    _require_auth(request)
+    api_key = (os.getenv("RAPIDAPI_KEY") or "").strip()
+    host = (os.getenv("AFFILIATE_RAPIDAPI_HOST") or "shopee-e-commerce-live-affiliate-intelligence.p.rapidapi.com").strip()
+    aff_id = (os.getenv("SHOPEE_AFFILIATE_ID") or "15351730428").strip()
+    if not api_key:
+        raise HTTPException(status_code=400, detail="RAPIDAPI_KEY is not set in .env")
+
+    urls = [it.get("product_link") for it in payload.items if it.get("product_link")][:20]
+    if not urls:
+        raise HTTPException(status_code=400, detail="ไม่มีลิงก์สินค้าให้ตรวจสอบ")
+
+    res = requests.post(
+        f"https://{host}/v1/rapidapi/affiliate/analyze",
+        headers={
+            "x-rapidapi-host": host,
+            "x-rapidapi-key": api_key,
+            "Content-Type": "application/json",
+        },
+        json={"country": "th", "urls": urls, "affiliate_id": aff_id, "sub_ids": ["cmd_center"]},
+        timeout=35,
+    )
+    remaining = res.headers.get("X-RateLimit-Requests-Remaining")
+    if res.status_code >= 400:
+        raise HTTPException(status_code=res.status_code, detail=res.text[:300])
+
+    data = res.json()
+    enriched = []
+    for row in data.get("items") or []:
+        comm_obj = row.get("commission") or {}
+        total_rate = float(comm_obj.get("total_rate_pct") or 0)
+        total_comm = float(comm_obj.get("total_comm") or 0)
+        price_val = float(row.get("price") or 0)
+        if total_comm == 0 and total_rate > 0 and price_val > 0:
+            total_comm = round(price_val * (total_rate / 100.0), 2)
+
+        links_obj = row.get("affiliate_links") or {}
+        enriched.append(
+            {
+                "item_id": str(row.get("item_id") or ""),
+                "shop_id": str(row.get("shop_id") or ""),
+                "title": row.get("name") or "",
+                "price_thb": price_val,
+                "sold": int(row.get("historical_sold") or 0),
+                "monthly_sold": int(row.get("monthly_sold") or 0),
+                "rating": round(float(row.get("rating_star") or 0), 2),
+                "reviews": int(row.get("review_count") or 0),
+                "shop_name": row.get("shop_name") or "",
+                "image_url": row.get("image_url") or "",
+                "product_link": row.get("product_url") or "",
+                "affiliate_link": links_obj.get("short_link") or "",
+                "commission_thb": round(total_comm, 2),
+                "commission_rate_pct": round(total_rate, 2),
+                "base_rate_pct": comm_obj.get("base_rate_pct"),
+                "xtra_rate_pct": comm_obj.get("xtra_rate_pct"),
+                "shop_tier_label": comm_obj.get("shop_tier_label") or "",
+                "comm_source": "rapidapi_est",
+            }
+        )
+
+    upsert_commission_cache(enriched)
+    return {"ok": True, "remaining_calls": remaining, "count": len(enriched), "items": enriched}
+
+
+@app.get("/api/settings/affiliate-cookie")
+def api_get_affiliate_cookie(request: Request):
+    _require_auth(request)
+    val = (os.getenv("SHOPEE_AFFILIATE_COOKIE") or "").strip()
+    return {"configured": bool(val), "length": len(val)}
+
+
+@app.post("/api/settings/affiliate-cookie")
+def api_set_affiliate_cookie(request: Request, payload: AffiliateCookieRequest):
+    _require_auth(request)
+    cookie_val = payload.cookie.strip().replace("\r", "").replace("\n", "")
+    os.environ["SHOPEE_AFFILIATE_COOKIE"] = cookie_val
+    env_path = os.path.join(BASE_DIR, ".env")
+    if os.path.exists(env_path):
+        with open(env_path, "r", encoding="utf-8") as f:
+            lines = f.read().splitlines()
+        out_lines = [ln for ln in lines if not ln.startswith("SHOPEE_AFFILIATE_COOKIE=")]
+        out_lines.append(f"SHOPEE_AFFILIATE_COOKIE={cookie_val}")
+        with open(env_path, "w", encoding="utf-8") as f:
+            f.write("\n".join(out_lines) + "\n")
+    return {"ok": True, "configured": bool(cookie_val)}
+
+
+@app.post("/api/products/enrich-cookie")
+def api_products_enrich_cookie(request: Request, payload: EnrichItemsRequest):
+    _require_auth(request)
+    cookie_val = (os.getenv("SHOPEE_AFFILIATE_COOKIE") or "").strip()
+    if not cookie_val:
+        raise HTTPException(status_code=400, detail="ยังไม่ได้ตั้งค่า Cookie ของ affiliate.shopee.co.th")
+
+    enriched = []
+    headers = {
+        "Cookie": cookie_val,
+        "User-Agent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36",
+        "Referer": "https://affiliate.shopee.co.th/offer/product_offer",
+        "Accept": "application/json",
+    }
+    for it in payload.items[:15]:
+        iid = str(it.get("item_id") or "").strip()
+        if not iid:
+            continue
+        try:
+            r = requests.get(
+                "https://affiliate.shopee.co.th/api/v3/offer/product/list",
+                params={"list_type": 0, "sort_type": 1, "keyword": iid},
+                headers=headers,
+                timeout=12,
+            )
+            if r.status_code in (401, 403):
+                raise HTTPException(status_code=401, detail="Cookie หมดอายุแล้ว กรุณาอัปเดต Cookie ใหม่")
+            j = r.json()
+            lst = (j.get("data") or {}).get("list") or []
+            if not lst:
+                continue
+            hit = next((x for x in lst if str(x.get("item_id") or x.get("itemid") or "") == iid), lst[0])
+            price_val = float(it.get("price_thb") or 0)
+            raw_rate = hit.get("commission_rate") or hit.get("max_commission_rate") or hit.get("seller_commission_rate") or "0"
+            rate_num = float(re.sub(r"[^0-9.]", "", str(raw_rate)) or 0)
+            if rate_num > 100:
+                rate_num = round(rate_num / 1000.0, 2)
+            raw_comm = hit.get("commission") or hit.get("max_commission") or 0
+            comm_num = float(re.sub(r"[^0-9.]", "", str(raw_comm)) or 0)
+            if comm_num == 0 and rate_num > 0 and price_val > 0:
+                comm_num = round(price_val * (rate_num / 100.0), 2)
+            elif comm_num > price_val and price_val > 0:
+                comm_num = round(comm_num / 100000.0, 2)
+
+            enriched.append(
+                {
+                    "item_id": iid,
+                    "shop_id": str(it.get("shop_id") or ""),
+                    "title": it.get("title") or hit.get("product_name") or "",
+                    "price_thb": price_val,
+                    "sold": int(it.get("sold") or 0),
+                    "monthly_sold": int(it.get("monthly_sold") or 0),
+                    "rating": float(it.get("rating") or 0),
+                    "reviews": int(it.get("reviews") or 0),
+                    "product_link": it.get("product_link") or "",
+                    "commission_thb": round(comm_num, 2),
+                    "commission_rate_pct": round(rate_num, 2),
+                    "comm_source": "shopee_cookie_exact",
+                }
+            )
+        except HTTPException:
+            raise
+        except Exception:
+            continue
+
+    upsert_commission_cache(enriched)
+    return {"ok": True, "count": len(enriched), "items": enriched}
 
 
 @app.post("/api/products/ai-picks")
