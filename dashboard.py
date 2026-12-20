@@ -670,6 +670,15 @@ def api_studio_generate(request: Request, payload: StudioGenerateRequest):
     slug = ai_article.get("blog_slug") or f"review-{prod['product_id']}"
     review_url = f"https://review.bizxthai.com/review/{slug}"
     ad_dest_url = f"{review_url}?utm_source=fb_ads&utm_campaign={slug}"
+    ext_item, ext_shop = parse_shop_item(prod.get("product_link") or prod.get("aff_link") or "")
+    short_info = _resolve_best_short_aff_link(
+        item_id=str(prod.get("product_id") or ext_item or ""),
+        shop_id=str(ext_shop or ""),
+        target_url=prod.get("product_link") or prod.get("aff_link") or "",
+        sub_id=payload.sub_id.strip() or "fbad-manual",
+    )
+    prod["short_aff_link"] = short_info["short_link"]
+    prod["short_source"] = short_info["short_source"]
 
     ad_kit_prompt = f"""
     คุณคือ Copywriter มืออาชีพด้าน Facebook Reels Ads สำหรับ Shopee Affiliate ในไทย
@@ -679,7 +688,7 @@ def api_studio_generate(request: Request, payload: StudioGenerateRequest):
     - ค่าคอมมิชชัน: {prod['commission']} บาท
     - จุดเด่นเพิ่มเติม: {prod['description'][:500]}
     - ลิงก์รีวิว: {ad_dest_url}
-    - ลิงก์ Shopee: {prod['aff_link']}
+    - ลิงก์ Shopee แบบสั้น: {prod['short_aff_link']}
 
     ส่งคืน JSON รูปแบบ:
     {{
@@ -687,7 +696,7 @@ def api_studio_generate(request: Request, payload: StudioGenerateRequest):
       "headline": "ข้อความพาดหัวสั้นๆ ไม่เกิน 45 ตัวอักษร",
       "description": "คำอธิบายสั้นใต้พาดหัว",
       "cta": "ดูรายละเอียด",
-      "pinned_comment": "ข้อความปักหมุดใต้โพสต์/Reel พร้อมวางลิงก์ {prod['aff_link']}",
+      "pinned_comment": "ข้อความปักหมุดใต้โพสต์/Reel พร้อมวางลิงก์ {prod['short_aff_link']}",
       "reels_script": {{
         "hook_0_3s": "ประโยคเปิดหยุดนิ้ว 3 วินาทีแรก",
         "body_3_22s": "เนื้อหาเล่าปัญหาและจุดเด่นสินค้า",
@@ -772,6 +781,101 @@ def _get_video_editor_root() -> str:
     return (os.getenv("VIDEO_EDITOR_DIR") or default_dir).strip()
 
 
+def _resolve_best_short_aff_link(
+    item_id: str,
+    shop_id: str,
+    target_url: str,
+    sub_id: str = "reel-manual",
+) -> dict:
+    """Resolve the shortest reliable Shopee Affiliate link:
+    1) Pre-existing official s.shopee.co.th/<hash> stored in Neon DB shopee_products
+    2) Live Shopee Affiliate batchCustomLink via SHOPEE_AFFILIATE_COOKIE (if configured)
+    3) Branded short redirector https://review.bizxthai.com/go/<shop_id>-<item_id>
+    Always also returns the formula s.shopee.co.th/an_redir link for Ads sub_id tracking.
+    """
+    clean_sub = re.sub(r"[^a-zA-Z0-9_-]", "-", str(sub_id or "reel-manual")).strip("-")
+    formula_link, clean_target = generate_affiliate_link(target_url, sub_id=clean_sub)
+
+    db_short = ""
+    if item_id:
+        try:
+            conn = get_db_connection()
+            try:
+                with conn.cursor() as cur:
+                    cur.execute(
+                        "SELECT affiliate_link FROM shopee_products WHERE item_id = %s LIMIT 1",
+                        (str(item_id),),
+                    )
+                    row = cur.fetchone()
+                    if row and row[0]:
+                        cand = str(row[0]).strip()
+                        if cand.startswith("https://s.shopee.co.th/") and "an_redir" not in cand:
+                            db_short = cand
+            finally:
+                conn.close()
+        except Exception:
+            pass
+
+    if db_short:
+        return {
+            "short_link": db_short,
+            "short_source": "shopee_db_short",
+            "affiliate_link": formula_link,
+            "clean_product_url": clean_target,
+        }
+
+    cookie_val = (os.getenv("SHOPEE_AFFILIATE_COOKIE") or "").strip()
+    if cookie_val and clean_target:
+        try:
+            gql_res = requests.post(
+                "https://affiliate.shopee.co.th/api/v3/gql?q=batchCustomLink",
+                headers={
+                    "Cookie": cookie_val,
+                    "Content-Type": "application/json",
+                    "User-Agent": "Mozilla/5.0",
+                    "Referer": "https://affiliate.shopee.co.th/offer/custom_link",
+                },
+                json={
+                    "operationName": "batchGetCustomLink",
+                    "query": "query batchGetCustomLink($linkParams: [CustomLinkParam!], $sourceCaller: SourceCaller){ batchCustomLink(linkParams: $linkParams, sourceCaller: $sourceCaller){ shortLink failCode } }",
+                    "variables": {
+                        "linkParams": [{"originalLink": clean_target, "advancedLinkParams": {"subId1": clean_sub}}],
+                        "sourceCaller": "CUSTOM_LINK_CALLER",
+                    },
+                },
+                timeout=10,
+            )
+            if gql_res.status_code == 200:
+                rows = ((gql_res.json().get("data") or {}).get("batchCustomLink") or [])
+                if rows and rows[0].get("shortLink"):
+                    return {
+                        "short_link": rows[0]["shortLink"],
+                        "short_source": "shopee_cookie_short",
+                        "affiliate_link": formula_link,
+                        "clean_product_url": clean_target,
+                    }
+        except Exception:
+            pass
+
+    if shop_id and item_id:
+        branded = f"https://review.bizxthai.com/go/{shop_id}-{item_id}"
+        if clean_sub and clean_sub not in ("reel-manual", "ai_poster"):
+            branded += f"?s={clean_sub}"
+        return {
+            "short_link": branded,
+            "short_source": "bizxthai_go_short",
+            "affiliate_link": formula_link,
+            "clean_product_url": clean_target,
+        }
+
+    return {
+        "short_link": formula_link,
+        "short_source": "shopee_an_redir",
+        "affiliate_link": formula_link,
+        "clean_product_url": clean_target,
+    }
+
+
 @app.post("/api/studio/aff-link")
 def api_studio_aff_link(request: Request, payload: AffLinkRequest):
     _require_auth(request)
@@ -781,14 +885,21 @@ def api_studio_aff_link(request: Request, payload: AffLinkRequest):
     resolved = resolve_shopee_url(raw_url)
     item_id, shop_id = parse_shop_item(resolved)
     target = f"https://shopee.co.th/product/{shop_id}/{item_id}" if (shop_id and item_id) else resolved
-    aff_link, clean_target = generate_affiliate_link(target, sub_id=payload.sub_id.strip() or "reel-manual")
+    link_info = _resolve_best_short_aff_link(
+        item_id=item_id or "",
+        shop_id=shop_id or "",
+        target_url=target,
+        sub_id=payload.sub_id.strip() or "reel-manual",
+    )
     rev_info = _lookup_review_status_map([item_id]).get(str(item_id), {}) if item_id else {}
     return {
         "ok": True,
         "item_id": item_id or "",
         "shop_id": shop_id or "",
-        "affiliate_link": aff_link,
-        "clean_product_url": clean_target,
+        "short_link": link_info["short_link"],
+        "short_source": link_info["short_source"],
+        "affiliate_link": link_info["affiliate_link"],
+        "clean_product_url": link_info["clean_product_url"],
         "is_reviewed": bool(rev_info.get("is_reviewed", False)),
         "reviewed_at": rev_info.get("reviewed_at", ""),
         "review_url": rev_info.get("review_url", ""),
@@ -951,7 +1062,12 @@ def api_studio_reel_assets(request: Request, payload: ReelAssetsRequest):
 
     gallery = _dedupe_urls(rapid_images + db_images)
     buyer_gallery = _dedupe_urls(buyer_photos)[:12]
-    aff_link, clean_target = generate_affiliate_link(target_url, sub_id=payload.sub_id.strip() or "reel-manual")
+    link_info = _resolve_best_short_aff_link(
+        item_id=item_id,
+        shop_id=shop_id,
+        target_url=target_url,
+        sub_id=payload.sub_id.strip() or "reel-manual",
+    )
     rev_info = _lookup_review_status_map([item_id]).get(str(item_id), {}) if item_id else {}
 
     return {
@@ -962,8 +1078,10 @@ def api_studio_reel_assets(request: Request, payload: ReelAssetsRequest):
         "price_thb": price,
         "shop_name": shop_name,
         "description": description,
-        "affiliate_link": aff_link,
-        "clean_product_url": clean_target,
+        "short_link": link_info["short_link"],
+        "short_source": link_info["short_source"],
+        "affiliate_link": link_info["affiliate_link"],
+        "clean_product_url": link_info["clean_product_url"],
         "is_reviewed": bool(rev_info.get("is_reviewed", False)),
         "reviewed_at": rev_info.get("reviewed_at", ""),
         "review_url": rev_info.get("review_url", ""),

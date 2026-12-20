@@ -934,7 +934,10 @@
       const pinBox = document.getElementById("reelPinCommentBox");
       if (!inp || !pinBox) return;
 
-      const affUrl = (currentReelAssets && currentReelAssets.affiliate_link)
+      const affUrl = (currentReelAssets && currentReelAssets.short_link)
+        || (currentStudioData && currentStudioData.product && currentStudioData.product.short_aff_link)
+        || (currentQuickAff && currentQuickAff.short_link)
+        || (currentReelAssets && currentReelAssets.affiliate_link)
         || (currentStudioData && currentStudioData.product && currentStudioData.product.aff_link)
         || (currentQuickAff && currentQuickAff.affiliate_link)
         || "";
@@ -954,10 +957,10 @@
 
       if (currentReelStoryboard && currentReelStoryboard.pinned_comment) {
         let pc = currentReelStoryboard.pinned_comment;
-        if (affUrl && !pc.includes("shopee.co.th")) {
+        if (affUrl && !pc.includes(affUrl)) {
           pc += `\n🛒 พิกัดสั่งซื้อตรง (Shopee): ${affUrl}`;
         }
-        if (revUrl && !pc.includes("review.bizxthai.com")) {
+        if (revUrl && !pc.includes(revUrl)) {
           pc += `\n📖 อ่านรีวิวฉบับเต็ม: ${revUrl}`;
         }
         pinBox.value = pc;
@@ -968,6 +971,8 @@
         ];
         if (revUrl) lines.push(`📖 อ่านรีวิวเทียบสเปกเต็มๆ: ${revUrl}`);
         pinBox.value = lines.join("\n");
+      } else {
+        pinBox.value = "";
       }
     }
 
@@ -1037,7 +1042,7 @@
         const kit = data.ad_kit || {};
         const script = kit.reels_script || {};
         const fields = [
-          { label: "0. 🔗 ลิงก์ Shopee Affiliate (สำหรับคอมเมนต์ปักหมุด Reel / TikTok)", val: data.product.aff_link },
+          { label: "0. 🔗 ลิงก์สั้น Shopee Affiliate (สำหรับคอมเมนต์ปักหมุด Reel / TikTok)", val: data.product.short_aff_link || data.product.aff_link },
           { label: "1. ข้อความหลัก (Primary Text)", val: kit.primary_text },
           { label: "2. ข้อความพาดหัว (Headline)", val: kit.headline },
           { label: "3. คำอธิบาย (Description)", val: kit.description },
@@ -1352,7 +1357,7 @@
         currentPublishedReview = res;
         const banner = document.getElementById("publishedBanner");
         banner.classList.remove("hidden");
-        const affDirect = currentStudioData.product.aff_link || (currentQuickAff && currentQuickAff.affiliate_link) || "";
+        const affDirect = currentStudioData.product.short_aff_link || (currentQuickAff && currentQuickAff.short_link) || currentStudioData.product.aff_link || (currentQuickAff && currentQuickAff.affiliate_link) || "";
         banner.innerHTML = `
           <div class="font-bold text-emerald-300">✅ เผยแพร่บทความลงเว็บเรียบร้อย!</div>
           <div><a href="${esc(res.blog_url)}" target="_blank" class="underline text-sky-300">${esc(res.blog_url)}</a></div>
