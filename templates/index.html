@@ -194,6 +194,26 @@
           </label>
         </div>
 
+        <!-- Ready-to-Pin Shopee Affiliate Link & First Comment for Reel/TikTok/Shopee (Always Visible) -->
+        <div id="reelAffiliateBox" class="bg-slate-950/80 border border-emerald-500/40 rounded-xl p-3.5 space-y-2.5 text-xs">
+          <div class="flex flex-wrap items-center justify-between gap-2">
+            <div class="font-bold text-emerald-300">🔗 ลิงก์ Shopee Affiliate & คอมเมนต์ปักหมุดใต้คลิป Reel / TikTok</div>
+            <button onclick="refreshAffLinkOnly()" class="px-2.5 py-1 rounded-lg bg-slate-800 hover:bg-emerald-700 text-emerald-300 font-semibold text-[11px]">⚡ สร้างลิงก์ Shopee Affiliate เดี๋ยวนี้</button>
+          </div>
+          <div class="flex flex-wrap gap-2">
+            <input id="reelAffLinkInput" type="text" readonly class="flex-1 min-w-[240px] px-3 py-2 rounded-lg bg-slate-900 border border-slate-700 text-sky-300 mono text-[11px]" placeholder="เลือกสินค้าหรือกด '⚡ สร้างลิงก์ Shopee Affiliate' ลิงก์จะขึ้นตรงนี้..." />
+            <button onclick="copyElValue('reelAffLinkInput')" class="px-3 py-2 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white font-semibold">📋 Copy ลิงก์ Shopee</button>
+            <a id="reelAffTestLink" href="#" target="_blank" class="px-3 py-2 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-200">🔗 เปิดเช็กลิงก์</a>
+          </div>
+          <div class="space-y-1">
+            <div class="flex items-center justify-between">
+              <label class="text-[11px] text-slate-300 font-semibold">📌 ข้อความคอมเมนต์แรกพร้อมปักหมุด (Copy ไปวางใต้คลิปได้เลย):</label>
+              <button onclick="copyElValue('reelPinCommentBox')" class="px-2.5 py-1 rounded-lg bg-slate-800 hover:bg-orange-600 text-white text-[11px]">📋 Copy คอมเมนต์ปักหมุด</button>
+            </div>
+            <textarea id="reelPinCommentBox" rows="3" class="w-full px-3 py-2 rounded-lg bg-slate-900 border border-slate-700 text-slate-100 text-xs" placeholder="ข้อความคอมเมนต์พร้อมลิงก์ Shopee Affiliate จะขึ้นอัตโนมัติ..."></textarea>
+          </div>
+        </div>
+
         <div id="reelAssetsSection" class="hidden space-y-4">
           <div id="reelWarningsBox" class="hidden p-2.5 rounded-xl bg-amber-950/50 border border-amber-500/40 text-xs text-amber-300"></div>
 
@@ -209,26 +229,6 @@
           </div>
 
           <div id="reelReviewsBox" class="grid grid-cols-1 md:grid-cols-2 gap-3 text-xs"></div>
-
-          <!-- Ready-to-Pin Shopee Affiliate Link & First Comment for Reel/TikTok/Shopee -->
-          <div id="reelAffiliateBox" class="bg-slate-950/80 border border-emerald-500/40 rounded-xl p-3.5 space-y-2.5 text-xs">
-            <div class="flex flex-wrap items-center justify-between gap-2">
-              <div class="font-bold text-emerald-300">🔗 ลิงก์ Shopee Affiliate & คอมเมนต์ปักหมุดใต้คลิป Reel / TikTok</div>
-              <span class="text-[11px] text-slate-400">สร้างจาก Shopee Affiliate ID + Sub ID อัตโนมัติ</span>
-            </div>
-            <div class="flex flex-wrap gap-2">
-              <input id="reelAffLinkInput" type="text" readonly class="flex-1 min-w-[240px] px-3 py-2 rounded-lg bg-slate-900 border border-slate-700 text-sky-300 mono text-[11px]" placeholder="กดดึง Gallery เพื่อสร้างลิงก์ Shopee Affiliate อัตโนมัติ..." />
-              <button onclick="copyText(document.getElementById('reelAffLinkInput').value)" class="px-3 py-2 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white font-semibold">📋 Copy ลิงก์ Shopee</button>
-              <a id="reelAffTestLink" href="#" target="_blank" class="px-3 py-2 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-200">🔗 เปิดเช็กลิงก์</a>
-            </div>
-            <div class="space-y-1">
-              <div class="flex items-center justify-between">
-                <label class="text-[11px] text-slate-300 font-semibold">📌 ข้อความคอมเมนต์แรกพร้อมปักหมุด (Copy ไปวางใต้คลิปได้เลย):</label>
-                <button onclick="copyText(document.getElementById('reelPinCommentBox').value)" class="px-2.5 py-1 rounded-lg bg-slate-800 hover:bg-orange-600 text-white text-[11px]">📋 Copy คอมเมนต์ปักหมุด</button>
-              </div>
-              <textarea id="reelPinCommentBox" rows="3" class="w-full px-3 py-2 rounded-lg bg-slate-900 border border-slate-700 text-slate-100 text-xs"></textarea>
-            </div>
-          </div>
 
           <div class="flex flex-wrap gap-2 pt-1">
             <button onclick="generateReelStoryboard()" id="reelSbBtn" class="px-4 py-2 rounded-xl bg-amber-600 hover:bg-amber-500 text-white font-semibold text-sm">🎬 ให้ AI สร้าง Storyboard 5 ฉาก + Sticky Notes</button>
@@ -403,9 +403,45 @@
       return data;
     }
 
-    function copyText(txt) {
-      navigator.clipboard.writeText(txt || "");
-      toast("คัดลอกข้อความแล้ว ✅");
+    async function copyText(txt) {
+      const text = String(txt ?? "");
+      if (!text) return toast("ยังไม่มีข้อความให้คัดลอก", true);
+      try {
+        if (navigator.clipboard && window.isSecureContext) {
+          await navigator.clipboard.writeText(text);
+          toast("คัดลอกข้อความแล้ว ✅");
+          return true;
+        }
+      } catch (_) {}
+      try {
+        const ta = document.createElement("textarea");
+        ta.value = text;
+        ta.setAttribute("readonly", "");
+        ta.style.position = "fixed";
+        ta.style.top = "-9999px";
+        ta.style.left = "-9999px";
+        document.body.appendChild(ta);
+        ta.focus();
+        ta.select();
+        ta.setSelectionRange(0, text.length);
+        const ok = document.execCommand("copy");
+        document.body.removeChild(ta);
+        if (ok) {
+          toast("คัดลอกข้อความแล้ว ✅");
+          return true;
+        }
+      } catch (_) {}
+      window.prompt("คัดลอกข้อความด้านล่างนี้ (Ctrl+C / Cmd+C):", text);
+      return false;
+    }
+
+    function copyElValue(elId) {
+      const el = document.getElementById(elId);
+      copyText(el ? el.value : "");
+    }
+
+    function copyDataset(btn) {
+      copyText(btn && btn.dataset ? btn.dataset.copy : "");
     }
 
     function esc(s) {
@@ -692,6 +728,7 @@
       }
       // Reset previous Studio & Reel state when switching products
       currentStudioData = null;
+      currentQuickAff = null;
       currentPublishedReview = c.is_reviewed
         ? {
             already_in_db: true,
@@ -711,6 +748,8 @@
       const assetsSec = document.getElementById("reelAssetsSection");
       if (assetsSec) assetsSec.classList.add("hidden");
       updateReelReviewStatus();
+      updateReelAffiliateBox();
+      refreshAffLinkOnly(true);
     }
 
     async function populateStudioPicker(forceReload = false) {
@@ -805,6 +844,37 @@
 
     // --- TAB 2: STUDIO ---
     let currentPublishedReview = null;
+    let currentQuickAff = null;
+
+    async function refreshAffLinkOnly(silent = false) {
+      const url = document.getElementById("stUrl").value.trim();
+      if (!url) {
+        if (!silent) toast("กรุณาเลือกสินค้าหรือวางลิงก์ Shopee ก่อน", true);
+        return;
+      }
+      const subId = document.getElementById("stSubId").value.trim() || "reel-manual";
+      try {
+        const res = await api("/api/studio/aff-link", {
+          method: "POST",
+          headers: {"Content-Type":"application/json"},
+          body: JSON.stringify({ url, sub_id: subId }),
+        });
+        currentQuickAff = res;
+        if (res.is_reviewed && (!currentPublishedReview || !currentPublishedReview.blog_url)) {
+          currentPublishedReview = {
+            already_in_db: true,
+            blog_url: res.review_url || "",
+            ad_destination_url: res.review_url ? `${res.review_url}?utm_source=fb_ads` : "",
+            reviewed_at: res.reviewed_at || "",
+          };
+          updateReelReviewStatus();
+        }
+        updateReelAffiliateBox();
+        if (!silent) toast("สร้างลิงก์ Shopee Affiliate เรียบร้อย ✅");
+      } catch (e) {
+        if (!silent) toast(e.message, true);
+      }
+    }
 
     function updateReelReviewStatus() {
       const box = document.getElementById("reelReviewStatusBanner");
@@ -822,8 +892,8 @@
             <a href="${esc(pubUrl)}" target="_blank" class="underline text-sky-300">${esc(pubUrl)}</a>
           </div>
           <div class="flex flex-wrap gap-2">
-            <button onclick="copyText('${esc(pubUrl)}')" class="px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-white">📋 Copy ลิงก์รีวิว</button>
-            <button onclick="copyText('${esc(utmUrl)}')" class="px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white font-semibold">📋 Copy ลิงก์ Ads (+UTM)</button>
+            <button data-copy="${esc(pubUrl)}" onclick="copyDataset(this)" class="px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-white">📋 Copy ลิงก์รีวิว</button>
+            <button data-copy="${esc(utmUrl)}" onclick="copyDataset(this)" class="px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white font-semibold">📋 Copy ลิงก์ Ads (+UTM)</button>
           </div>
         `;
       } else if (isAlreadyDb) {
@@ -866,14 +936,20 @@
 
       const affUrl = (currentReelAssets && currentReelAssets.affiliate_link)
         || (currentStudioData && currentStudioData.product && currentStudioData.product.aff_link)
+        || (currentQuickAff && currentQuickAff.affiliate_link)
         || "";
       inp.value = affUrl;
       if (testLink) testLink.href = affUrl || "#";
 
       const revUrl = (currentPublishedReview && currentPublishedReview.blog_url)
         || (currentReelAssets && currentReelAssets.review_url)
+        || (currentQuickAff && currentQuickAff.review_url)
         || "";
-      const title = (currentReelAssets && currentReelAssets.title) || "สินค้านี้";
+      const selTitleEl = document.getElementById("stSelTitle");
+      const title = (currentReelAssets && currentReelAssets.title)
+        || (currentStudioData && currentStudioData.product && currentStudioData.product.item_name)
+        || (selTitleEl && selTitleEl.textContent)
+        || "สินค้านี้";
       const priceTxt = (currentReelAssets && currentReelAssets.price_thb) ? ` (ราคา ~฿${Number(currentReelAssets.price_thb).toLocaleString()})` : "";
 
       if (currentReelStoryboard && currentReelStoryboard.pinned_comment) {
@@ -961,6 +1037,7 @@
         const kit = data.ad_kit || {};
         const script = kit.reels_script || {};
         const fields = [
+          { label: "0. 🔗 ลิงก์ Shopee Affiliate (สำหรับคอมเมนต์ปักหมุด Reel / TikTok)", val: data.product.aff_link },
           { label: "1. ข้อความหลัก (Primary Text)", val: kit.primary_text },
           { label: "2. ข้อความพาดหัว (Headline)", val: kit.headline },
           { label: "3. คำอธิบาย (Description)", val: kit.description },
@@ -981,12 +1058,13 @@
               <span class="text-xs font-semibold text-slate-300">${esc(f.label)}</span>
               <button onclick="copyField(${i})" class="text-xs px-2.5 py-1 rounded-lg bg-slate-700 hover:bg-orange-600 text-white">📋 Copy</button>
             </div>
-            <textarea id="kitField-${i}" rows="${i === 0 || i === 5 ? 5 : 2}" class="w-full bg-slate-950 border border-slate-800 rounded-lg p-2 text-xs text-slate-200">${esc(f.val || "")}</textarea>
+            <textarea id="kitField-${i}" rows="${i === 1 || i === 6 ? 5 : 2}" class="w-full bg-slate-950 border border-slate-800 rounded-lg p-2 text-xs text-slate-200">${esc(f.val || "")}</textarea>
           </div>
         `).join("");
 
         document.getElementById("studioResult").classList.remove("hidden");
         updateReelReviewStatus();
+        updateReelAffiliateBox();
         toast("สร้างบทความ + ชุด Copy Ads สำเร็จ!");
         return true;
       } catch (e) {
@@ -1274,10 +1352,14 @@
         currentPublishedReview = res;
         const banner = document.getElementById("publishedBanner");
         banner.classList.remove("hidden");
+        const affDirect = currentStudioData.product.aff_link || (currentQuickAff && currentQuickAff.affiliate_link) || "";
         banner.innerHTML = `
           <div class="font-bold text-emerald-300">✅ เผยแพร่บทความลงเว็บเรียบร้อย!</div>
           <div><a href="${esc(res.blog_url)}" target="_blank" class="underline text-sky-300">${esc(res.blog_url)}</a></div>
-          <button onclick="copyText('${esc(res.ad_destination_url)}')" class="px-3 py-1 rounded-lg bg-emerald-600 text-white font-semibold">📋 Copy ลิงก์ปลายทาง Ads (+UTM)</button>
+          <div class="flex flex-wrap gap-2 pt-1">
+            <button data-copy="${esc(res.ad_destination_url)}" onclick="copyDataset(this)" class="px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white font-semibold">📋 Copy ลิงก์ปลายทาง Ads (+UTM)</button>
+            ${affDirect ? `<button data-copy="${esc(affDirect)}" onclick="copyDataset(this)" class="px-3 py-1.5 rounded-lg bg-orange-600 hover:bg-orange-500 text-white font-semibold">🛒 Copy ลิงก์ Shopee Affiliate</button>` : ""}
+          </div>
         `;
         updateReelReviewStatus();
         updateReelAffiliateBox();

@@ -114,6 +114,11 @@ class StudioPublishRequest(BaseModel):
     excerpt: str = ""
 
 
+class AffLinkRequest(BaseModel):
+    url: str
+    sub_id: str = "reel-manual"
+
+
 class ReelAssetsRequest(BaseModel):
     url: str = ""
     item_id: str = ""
@@ -765,6 +770,29 @@ def _dedupe_urls(urls: List[str]) -> List[str]:
 def _get_video_editor_root() -> str:
     default_dir = "/Users/mac/AI-Video-Editor" if sys.platform == "darwin" else os.path.join(BASE_DIR, "reel_exports")
     return (os.getenv("VIDEO_EDITOR_DIR") or default_dir).strip()
+
+
+@app.post("/api/studio/aff-link")
+def api_studio_aff_link(request: Request, payload: AffLinkRequest):
+    _require_auth(request)
+    raw_url = payload.url.strip()
+    if not raw_url:
+        raise HTTPException(status_code=400, detail="กรุณาวางลิงก์สินค้า Shopee ก่อน")
+    resolved = resolve_shopee_url(raw_url)
+    item_id, shop_id = parse_shop_item(resolved)
+    target = f"https://shopee.co.th/product/{shop_id}/{item_id}" if (shop_id and item_id) else resolved
+    aff_link, clean_target = generate_affiliate_link(target, sub_id=payload.sub_id.strip() or "reel-manual")
+    rev_info = _lookup_review_status_map([item_id]).get(str(item_id), {}) if item_id else {}
+    return {
+        "ok": True,
+        "item_id": item_id or "",
+        "shop_id": shop_id or "",
+        "affiliate_link": aff_link,
+        "clean_product_url": clean_target,
+        "is_reviewed": bool(rev_info.get("is_reviewed", False)),
+        "reviewed_at": rev_info.get("reviewed_at", ""),
+        "review_url": rev_info.get("review_url", ""),
+    }
 
 
 @app.post("/api/studio/reel-assets")
