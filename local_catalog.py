@@ -5,16 +5,24 @@ import json
 import os
 import re
 import sqlite3
+import subprocess
 import sys
 import time
 from datetime import datetime, timezone
 from typing import Dict, List, Optional, Tuple
 
+from dotenv import load_dotenv
+
+load_dotenv()
 
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 FEED_DIR = os.path.join(BASE_DIR, "feed")
 LOCAL_DB_PATH = os.path.join(BASE_DIR, "local_catalog.db")
 INDEX_STATUS_PATH = os.path.join(FEED_DIR, ".index_status.json")
+DEFAULT_DATAFEED_URL = os.getenv(
+    "DATAFEED_DOWNLOAD_URL",
+    "https://affiliate.shopee.co.th/api/v1/datafeed/download?id=YWJjZGVmZ2hpamtsbW5vcHBN5NpCWc_cJAzlYyIJ5ucFaO3p-Cmchoc8YmumCd5T",
+)
 
 # Allow multi-megabyte description fields in huge Shopee Product Feed CSVs
 csv.field_size_limit(min(sys.maxsize, 10 * 1024 * 1024))
@@ -294,6 +302,10 @@ def rebuild_local_catalog(force: bool = True, min_price: float = 50.0, min_sold:
 
     conn = _open_conn(tmp_db)
     ensure_local_schema(conn)
+    # Maximize bulk-insert throughput on staging DB before atomic swap
+    conn.execute("PRAGMA synchronous=OFF;")
+    conn.execute("PRAGMA temp_store=MEMORY;")
+    conn.execute("PRAGMA cache_size=-65536;")
 
     scanned = 0
     indexed = 0
@@ -586,11 +598,64 @@ def upsert_commission_cache(enriched_items: List[dict]):
     conn.close()
 
 
+def download_latest_feed(url: Optional[str] = None) -> dict:
+    """Download the latest ~4GB Shopee Global Product Feed CSV directly into feed/ using curl resume."""
+    target_url = (url or DEFAULT_DATAFEED_URL).strip()
+    if not target_url:
+        raise ValueError("DATAFEED_DOWNLOAD_URL is empty")
+
+    os.makedirs(FEED_DIR, exist_ok=True)
+    tmp_csv = os.path.join(FEED_DIR, ".downloading_feed.csv.tmp")
+    _write_status({"state": "running", "current_file": "กำลังดาวน์โหลดไฟล์ 4GB จาก Shopee...", "scanned_rows": 0, "indexed_rows": 0})
+
+    cmd = [
+        "curl",
+        "-4",
+        "-L",
+        "-f",
+        "-C",
+        "-",
+        "--retry",
+        "5",
+        "--retry-delay",
+        "3",
+        "-A",
+        "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7)",
+        "-o",
+        tmp_csv,
+        target_url,
+    ]
+    res = subprocess.run(cmd, check=False)
+    if res.returncode != 0 or not os.path.exists(tmp_csv):
+        _write_status({"state": "error", "message": f"curl download failed (code {res.returncode})"})
+        raise RuntimeError(f"Download failed with exit code {res.returncode}")
+
+    size_bytes = os.path.getsize(tmp_csv)
+    if size_bytes < 10 * 1024 * 1024:
+        _write_status({"state": "error", "message": f"ไฟล์ที่โหลดได้เล็กผิดปกติ ({size_bytes} bytes)"})
+        raise RuntimeError(f"Downloaded file unexpectedly small ({size_bytes} bytes)")
+
+    final_name = f"Shopee_Product_Feed_{datetime.now().strftime('%Y%m%d_%H%M%S')}.csv"
+    final_path = os.path.join(FEED_DIR, final_name)
+
+    # Remove older Product Feed CSVs so Mac disk stays clean
+    for old in glob.glob(os.path.join(FEED_DIR, "*Product*Feed*.csv")):
+        if os.path.abspath(old) != os.path.abspath(final_path):
+            try:
+                os.remove(old)
+            except OSError:
+                pass
+
+    os.replace(tmp_csv, final_path)
+    return {"ok": True, "file": final_name, "size_gb": round(size_bytes / 1e9, 2)}
+
+
 def main():
     parser = argparse.ArgumentParser(description="Build & query local Mac SQLite catalog from Shopee CSV feeds")
+    parser.add_argument("--download", action="store_true", help="Download latest CSV from Shopee into feed/ then rebuild")
     parser.add_argument("--if-changed", action="store_true", help="Only rebuild if feed/*.csv changed")
     parser.add_argument("--min-price", type=float, default=50.0, help="Skip ultra-cheap items below this THB")
-    parser.add_argument("--min-sold", type=int, default=1, help="Skip unsold items")
+    parser.add_argument("--min-sold", type=int, default=10, help="Skip low-sales items to keep SQLite compact")
     parser.add_argument("--stats", action="store_true", help="Show local_catalog.db statistics")
     args = parser.parse_args()
 
@@ -598,7 +663,12 @@ def main():
         print(json.dumps(query_local_catalog(min_price=0, max_price=999999, min_sold=0, min_rating=0, limit=5), ensure_ascii=False, indent=2))
         return
 
-    res = rebuild_local_catalog(force=not args.if_changed, min_price=args.min_price, min_sold=args.min_sold)
+    if args.download:
+        dl = download_latest_feed()
+        print("Downloaded:", json.dumps(dl, ensure_ascii=False))
+        res = rebuild_local_catalog(force=True, min_price=args.min_price, min_sold=args.min_sold)
+    else:
+        res = rebuild_local_catalog(force=not args.if_changed, min_price=args.min_price, min_sold=args.min_sold)
     print(json.dumps(res, ensure_ascii=False, indent=2))
 
 
