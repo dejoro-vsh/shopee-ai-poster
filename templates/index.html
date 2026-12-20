@@ -158,8 +158,9 @@
           </div>
         </div>
         <div class="flex flex-wrap gap-2">
-          <button onclick="generateStudio()" id="stGenBtn" class="px-5 py-2.5 rounded-xl bg-orange-600 hover:bg-orange-500 text-white font-semibold text-sm">✨ สร้างบทความ SEO + ชุดยิง Facebook Ads</button>
-          <button onclick="fetchReelAssets()" id="stReelAssetBtn" class="px-5 py-2.5 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white font-semibold text-sm">📦 ดึง Gallery รูป + รีวิวทำ Reel</button>
+          <button onclick="generateAllStudio()" id="stAllBtn" class="px-5 py-2.5 rounded-xl bg-gradient-to-r from-orange-600 to-indigo-600 hover:from-orange-500 hover:to-indigo-500 text-white font-semibold text-sm shadow-lg shadow-orange-950/40">🚀 สร้างครบชุด (บทความ review.bizxthai + ชุด Ads + Gallery Reel)</button>
+          <button onclick="generateStudio()" id="stGenBtn" class="px-4 py-2.5 rounded-xl bg-orange-600/90 hover:bg-orange-500 text-white font-semibold text-sm">✨ สร้างเฉพาะบทความ + ชุด Ads</button>
+          <button onclick="fetchReelAssets()" id="stReelAssetBtn" class="px-4 py-2.5 rounded-xl bg-indigo-600/90 hover:bg-indigo-500 text-white font-semibold text-sm">📦 ดึงเฉพาะ Gallery รูป + รีวิวทำ Reel</button>
         </div>
       </div>
 
@@ -212,6 +213,15 @@
           <div class="flex flex-wrap gap-2 pt-1">
             <button onclick="generateReelStoryboard()" id="reelSbBtn" class="px-4 py-2 rounded-xl bg-amber-600 hover:bg-amber-500 text-white font-semibold text-sm">🎬 ให้ AI สร้าง Storyboard 5 ฉาก + Sticky Notes</button>
             <button onclick="exportReelToEditor()" id="reelExportBtn" class="hidden px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white font-semibold text-sm">📤 ส่งเข้าโฟลเดอร์ AI-Video-Editor บน Mac ทันที</button>
+            <button onclick="quickPublishReviewPage()" id="reelQuickPubBtn" class="px-4 py-2 rounded-xl bg-orange-600 hover:bg-orange-500 text-white font-semibold text-sm">📝 สร้าง & เผยแพร่หน้ารีวิวลง review.bizxthai.com</button>
+          </div>
+
+          <div id="reelReviewStatusBanner" class="p-3 rounded-xl bg-slate-950/70 border border-orange-500/30 text-xs flex flex-wrap items-center justify-between gap-2">
+            <span class="text-amber-300">⏳ ยังไม่ได้สร้าง/เผยแพร่บทความสำหรับสินค้านี้บน <b>review.bizxthai.com</b></span>
+            <div class="flex gap-2">
+              <button onclick="ensureReviewGeneratedAndScroll()" class="px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-200 font-medium">✍️ สร้างร่างบทความดูก่อน</button>
+              <button onclick="quickPublishReviewPage()" class="px-3 py-1.5 rounded-lg bg-orange-600 hover:bg-orange-500 text-white font-semibold">🚀 สร้าง & เผยแพร่ลงเว็บเลย</button>
+            </div>
           </div>
 
           <div id="reelStoryboardBox" class="hidden space-y-3">
@@ -658,12 +668,19 @@
         const commTxt = c.commission_thb ? ` • คอม ฿${c.commission_thb}` : "";
         document.getElementById("stSelMeta").textContent = `฿${Number(c.price_thb || 0).toLocaleString()} • ⭐ ${c.rating || "-"}${commTxt}`;
       }
-      // Reset previous Reel gallery/storyboard when switching products
+      // Reset previous Studio & Reel state when switching products
+      currentStudioData = null;
+      currentPublishedReview = null;
+      const studioRes = document.getElementById("studioResult");
+      if (studioRes) studioRes.classList.add("hidden");
+      const pubBan = document.getElementById("publishedBanner");
+      if (pubBan) pubBan.classList.add("hidden");
       currentReelAssets = null;
       currentReelImages = [];
       currentReelStoryboard = null;
       const assetsSec = document.getElementById("reelAssetsSection");
       if (assetsSec) assetsSec.classList.add("hidden");
+      updateReelReviewStatus();
     }
 
     async function populateStudioPicker(forceReload = false) {
@@ -756,9 +773,85 @@
     }
 
     // --- TAB 2: STUDIO ---
+    let currentPublishedReview = null;
+
+    function updateReelReviewStatus() {
+      const box = document.getElementById("reelReviewStatusBanner");
+      if (!box) return;
+      if (currentPublishedReview && currentPublishedReview.blog_url) {
+        box.className = "p-3 rounded-xl bg-emerald-950/60 border border-emerald-500/40 text-xs flex flex-wrap items-center justify-between gap-2";
+        box.innerHTML = `
+          <div class="space-y-0.5">
+            <div class="font-bold text-emerald-300">✅ เผยแพร่หน้ารีวิวลง review.bizxthai.com เรียบร้อยแล้ว!</div>
+            <a href="${esc(currentPublishedReview.blog_url)}" target="_blank" class="underline text-sky-300">${esc(currentPublishedReview.blog_url)}</a>
+          </div>
+          <div class="flex flex-wrap gap-2">
+            <button onclick="copyText('${esc(currentPublishedReview.blog_url)}')" class="px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-white">📋 Copy ลิงก์รีวิว</button>
+            <button onclick="copyText('${esc(currentPublishedReview.ad_destination_url)}')" class="px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white font-semibold">📋 Copy ลิงก์ Ads (+UTM)</button>
+          </div>
+        `;
+      } else if (currentStudioData && currentStudioData.article) {
+        box.className = "p-3 rounded-xl bg-slate-900 border border-sky-500/40 text-xs flex flex-wrap items-center justify-between gap-2";
+        box.innerHTML = `
+          <span class="text-sky-300">📝 มีร่างบทความ <b>"${esc((currentStudioData.article.title || "").slice(0, 55))}"</b> พร้อมแล้ว (ยังไม่ได้กดเผยแพร่ขึ้นเว็บ)</span>
+          <div class="flex gap-2">
+            <button onclick="document.getElementById('studioResult').scrollIntoView({behavior:'smooth'})" class="px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-200">👀 ดู/แก้บทความด้านล่าง</button>
+            <button onclick="publishStudio()" class="px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white font-semibold">🚀 เผยแพร่ขึ้น review.bizxthai.com ทันที</button>
+          </div>
+        `;
+      } else {
+        box.className = "p-3 rounded-xl bg-slate-950/70 border border-orange-500/30 text-xs flex flex-wrap items-center justify-between gap-2";
+        box.innerHTML = `
+          <span class="text-amber-300">⏳ ยังไม่ได้สร้าง/เผยแพร่บทความสำหรับสินค้านี้บน <b>review.bizxthai.com</b></span>
+          <div class="flex gap-2">
+            <button onclick="ensureReviewGeneratedAndScroll()" class="px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-200 font-medium">✍️ สร้างร่างบทความดูก่อน</button>
+            <button onclick="quickPublishReviewPage()" class="px-3 py-1.5 rounded-lg bg-orange-600 hover:bg-orange-500 text-white font-semibold">🚀 สร้าง & เผยแพร่ลงเว็บเลย</button>
+          </div>
+        `;
+      }
+    }
+
+    async function generateAllStudio() {
+      const url = document.getElementById("stUrl").value.trim();
+      if (!url) return toast("กรุณาเลือกสินค้าหรือวางลิงก์ Shopee ก่อน", true);
+      const btn = document.getElementById("stAllBtn");
+      btn.disabled = true; btn.textContent = "⏳ กำลังสร้างครบชุด (บทความ + Ads + Gallery)...";
+      try {
+        await Promise.all([generateStudio(), fetchReelAssets(false)]);
+        toast("สร้างครบชุด (บทความ + Ads + Gallery Reel) เรียบร้อย!");
+      } finally {
+        btn.disabled = false; btn.textContent = "🚀 สร้างครบชุด (บทความ review.bizxthai + ชุด Ads + Gallery Reel)";
+      }
+    }
+
+    async function ensureReviewGeneratedAndScroll() {
+      if (!currentStudioData) {
+        const ok = await generateStudio();
+        if (!ok) return;
+      }
+      document.getElementById("studioResult").classList.remove("hidden");
+      document.getElementById("studioResult").scrollIntoView({ behavior: "smooth", block: "start" });
+    }
+
+    async function quickPublishReviewPage() {
+      const btn = document.getElementById("reelQuickPubBtn");
+      if (btn) { btn.disabled = true; btn.textContent = "⏳ กำลังสร้างและเผยแพร่ลงเว็บ..."; }
+      try {
+        if (!currentStudioData) {
+          const ok = await generateStudio();
+          if (!ok) return;
+        }
+        if (!currentPublishedReview) {
+          await publishStudio();
+        }
+      } finally {
+        if (btn) { btn.disabled = false; btn.textContent = "📝 สร้าง & เผยแพร่หน้ารีวิวลง review.bizxthai.com"; }
+      }
+    }
+
     async function generateStudio() {
       const url = document.getElementById("stUrl").value.trim();
-      if (!url) return toast("กรุณาวางลิงก์ Shopee ก่อน", true);
+      if (!url) { toast("กรุณาวางลิงก์ Shopee ก่อน", true); return false; }
       const btn = document.getElementById("stGenBtn");
       btn.disabled = true; btn.textContent = "⏳ AI กำลังสร้างบทความ + ชุด Copy Ads...";
       try {
@@ -773,6 +866,7 @@
           }),
         });
         currentStudioData = data;
+        currentPublishedReview = null;
         document.getElementById("artTitle").value = data.article.title || "";
         document.getElementById("artSlug").value = data.article.slug || "";
         document.getElementById("artCategory").value = data.article.category || "";
@@ -808,11 +902,14 @@
         `).join("");
 
         document.getElementById("studioResult").classList.remove("hidden");
+        updateReelReviewStatus();
         toast("สร้างบทความ + ชุด Copy Ads สำเร็จ!");
+        return true;
       } catch (e) {
         toast(e.message, true);
+        return false;
       } finally {
-        btn.disabled = false; btn.textContent = "✨ สร้างบทความ SEO + ชุดยิง Facebook Ads";
+        btn.disabled = false; btn.textContent = "✨ สร้างเฉพาะบทความ + ชุด Ads";
       }
     }
 
@@ -860,18 +957,20 @@
         const warnBox = document.getElementById("reelWarningsBox");
         if ((data.warnings || []).length) {
           warnBox.classList.remove("hidden");
-          warnBox.innerHTML = data.warnings.map(w => `<div>⚠️ ${esc(w)}</div>`).join("");
+          warnBox.className = "p-2.5 rounded-xl bg-slate-800/70 border border-slate-700 text-xs text-slate-300";
+          warnBox.innerHTML = data.warnings.map(w => `<div>ℹ️ ${esc(w)}</div>`).join("");
         } else {
           warnBox.classList.add("hidden");
         }
 
         renderReelGallery();
         renderReelReviews();
+        updateReelReviewStatus();
         toast(`ดึงรูปสำเร็จ ${currentReelImages.length} รูป!`);
       } catch (e) {
         toast(e.message, true);
       } finally {
-        btn.disabled = false; btn.textContent = "📦 ดึง Gallery รูป + รีวิวทำ Reel";
+        btn.disabled = false; btn.textContent = "📦 ดึงเฉพาะ Gallery รูป + รีวิวทำ Reel";
       }
     }
 
@@ -1040,10 +1139,14 @@
         });
         const banner = document.getElementById("reelExportBanner");
         banner.classList.remove("hidden");
+        const reviewHint = (currentPublishedReview && currentPublishedReview.blog_url)
+          ? `<div class="text-emerald-300">🌐 ลิงก์รีวิว: <a href="${esc(currentPublishedReview.blog_url)}" target="_blank" class="underline text-sky-300">${esc(currentPublishedReview.blog_url)}</a></div>`
+          : `<div class="pt-1 flex flex-wrap items-center gap-2"><span class="text-amber-300">⚠️ อย่าลืมลงบทความสำหรับสินค้านี้บน <b>review.bizxthai.com</b> ด้วย!</span> <button onclick="quickPublishReviewPage()" class="px-3 py-1 rounded-lg bg-orange-600 hover:bg-orange-500 text-white font-semibold">🚀 สร้าง & เผยแพร่หน้ารีวิวทันที</button></div>`;
         banner.innerHTML = `
           <div class="font-bold text-emerald-300">✅ ส่งชุดสร้าง Reel เข้าโฟลเดอร์โปรเจกต์ตัดต่อสำเร็จ! (โหลดรูปได้ ${data.downloaded_count} รูป)</div>
           <div class="text-slate-200">📁 โฟลเดอร์: <span class="mono text-sky-300">${esc(data.export_dir)}</span></div>
           <div class="text-slate-400">📄 ไฟล์พร้อมใช้: <span class="mono">storyboard.json</span>, <span class="mono">script.txt</span>, และ <span class="mono">images/01.jpg ...</span></div>
+          ${reviewHint}
         `;
         toast("ส่งเข้า AI-Video-Editor บน Mac เรียบร้อย!");
       } catch (e) {
@@ -1072,6 +1175,7 @@
             content: document.getElementById("artContent").value,
           }),
         });
+        currentPublishedReview = res;
         const banner = document.getElementById("publishedBanner");
         banner.classList.remove("hidden");
         banner.innerHTML = `
@@ -1079,6 +1183,7 @@
           <div><a href="${esc(res.blog_url)}" target="_blank" class="underline text-sky-300">${esc(res.blog_url)}</a></div>
           <button onclick="copyText('${esc(res.ad_destination_url)}')" class="px-3 py-1 rounded-lg bg-emerald-600 text-white font-semibold">📋 Copy ลิงก์ปลายทาง Ads (+UTM)</button>
         `;
+        updateReelReviewStatus();
         toast("เผยแพร่สำเร็จ!");
       } catch (e) {
         toast(e.message, true);

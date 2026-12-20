@@ -844,7 +844,11 @@ def api_studio_reel_assets(request: Request, payload: ReelAssetsRequest):
                         elif stars >= 4.0:
                             pros_reviews.append(label)
             except Exception as e:
-                warnings.append(f"ดึงรีวิวร้านไม่สำเร็จ ({str(e)[:120]}) — ใช้เฉพาะรูปและสเปกสินค้า")
+                err_txt = str(e)
+                if "502" in err_txt or "unreachable" in err_txt.lower():
+                    warnings.append("API ดึงรีวิวร้านจาก RapidAPI ต้นทางไม่ตอบสนองชั่วคราว (502) — ใช้รูป Gallery 7–9 รูป + สเปกสินค้าสร้าง Storyboard ได้ตามปกติ")
+                else:
+                    warnings.append(f"ดึงรีวิวร้านไม่สำเร็จ ({err_txt[:100]}) — ใช้เฉพาะรูปและสเปกสินค้า")
     elif not client.api_key:
         warnings.append("ยังไม่ได้ตั้งค่า RAPIDAPI_KEY ใน .env (แสดงเฉพาะรูปจากฐานข้อมูล)")
 
