@@ -210,6 +210,26 @@
 
           <div id="reelReviewsBox" class="grid grid-cols-1 md:grid-cols-2 gap-3 text-xs"></div>
 
+          <!-- Ready-to-Pin Shopee Affiliate Link & First Comment for Reel/TikTok/Shopee -->
+          <div id="reelAffiliateBox" class="bg-slate-950/80 border border-emerald-500/40 rounded-xl p-3.5 space-y-2.5 text-xs">
+            <div class="flex flex-wrap items-center justify-between gap-2">
+              <div class="font-bold text-emerald-300">🔗 ลิงก์ Shopee Affiliate & คอมเมนต์ปักหมุดใต้คลิป Reel / TikTok</div>
+              <span class="text-[11px] text-slate-400">สร้างจาก Shopee Affiliate ID + Sub ID อัตโนมัติ</span>
+            </div>
+            <div class="flex flex-wrap gap-2">
+              <input id="reelAffLinkInput" type="text" readonly class="flex-1 min-w-[240px] px-3 py-2 rounded-lg bg-slate-900 border border-slate-700 text-sky-300 mono text-[11px]" placeholder="กดดึง Gallery เพื่อสร้างลิงก์ Shopee Affiliate อัตโนมัติ..." />
+              <button onclick="copyText(document.getElementById('reelAffLinkInput').value)" class="px-3 py-2 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white font-semibold">📋 Copy ลิงก์ Shopee</button>
+              <a id="reelAffTestLink" href="#" target="_blank" class="px-3 py-2 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-200">🔗 เปิดเช็กลิงก์</a>
+            </div>
+            <div class="space-y-1">
+              <div class="flex items-center justify-between">
+                <label class="text-[11px] text-slate-300 font-semibold">📌 ข้อความคอมเมนต์แรกพร้อมปักหมุด (Copy ไปวางใต้คลิปได้เลย):</label>
+                <button onclick="copyText(document.getElementById('reelPinCommentBox').value)" class="px-2.5 py-1 rounded-lg bg-slate-800 hover:bg-orange-600 text-white text-[11px]">📋 Copy คอมเมนต์ปักหมุด</button>
+              </div>
+              <textarea id="reelPinCommentBox" rows="3" class="w-full px-3 py-2 rounded-lg bg-slate-900 border border-slate-700 text-slate-100 text-xs"></textarea>
+            </div>
+          </div>
+
           <div class="flex flex-wrap gap-2 pt-1">
             <button onclick="generateReelStoryboard()" id="reelSbBtn" class="px-4 py-2 rounded-xl bg-amber-600 hover:bg-amber-500 text-white font-semibold text-sm">🎬 ให้ AI สร้าง Storyboard 5 ฉาก + Sticky Notes</button>
             <button onclick="exportReelToEditor()" id="reelExportBtn" class="hidden px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white font-semibold text-sm">📤 ส่งเข้าโฟลเดอร์ AI-Video-Editor บน Mac ทันที</button>
@@ -629,6 +649,7 @@
               <div class="flex items-center gap-1.5 flex-wrap mb-1">
                 <span class="text-[10px] px-2 py-0.5 rounded-full bg-slate-800 text-slate-300">${esc(c.source)}</span>
                 ${c.is_official_or_verified ? `<span class="text-[10px] px-2 py-0.5 rounded-full bg-blue-500/20 text-blue-300">Official/Mall</span>` : ""}
+                ${c.is_reviewed ? `<span class="text-[10px] px-2 py-0.5 rounded-full bg-emerald-500/20 text-emerald-300 border border-emerald-500/40 font-semibold">✅ ลงรีวิวเพจแล้ว</span>` : ""}
               </div>
               <h3 class="text-sm font-semibold text-white line-clamp-2">${esc(c.title)}</h3>
               <div class="text-xs text-slate-400 mt-1 flex flex-wrap gap-x-3 gap-y-0.5">
@@ -666,11 +687,20 @@
         document.getElementById("stSelThumb").src = c.image_url || "";
         document.getElementById("stSelTitle").textContent = c.title || "สินค้า Shopee";
         const commTxt = c.commission_thb ? ` • คอม ฿${c.commission_thb}` : "";
-        document.getElementById("stSelMeta").textContent = `฿${Number(c.price_thb || 0).toLocaleString()} • ⭐ ${c.rating || "-"}${commTxt}`;
+        const revBadge = c.is_reviewed ? " • ✅ เคยลงรีวิวแล้ว" : "";
+        document.getElementById("stSelMeta").textContent = `฿${Number(c.price_thb || 0).toLocaleString()} • ⭐ ${c.rating || "-"}${commTxt}${revBadge}`;
       }
       // Reset previous Studio & Reel state when switching products
       currentStudioData = null;
-      currentPublishedReview = null;
+      currentPublishedReview = c.is_reviewed
+        ? {
+            already_in_db: true,
+            blog_url: c.review_url || "",
+            ad_destination_url: c.review_url ? `${c.review_url}?utm_source=fb_ads` : "",
+            reviewed_at: c.reviewed_at || "",
+            review_title: c.review_title || "",
+          }
+        : null;
       const studioRes = document.getElementById("studioResult");
       if (studioRes) studioRes.classList.add("hidden");
       const pubBan = document.getElementById("publishedBanner");
@@ -701,7 +731,8 @@
       picker.innerHTML = `<option value="">-- เลือกสินค้าจากคลัง/หน้าหาสินค้า (${currentHunterItems.length} รายการ) --</option>` +
         currentHunterItems.map((c, idx) => {
           const commTxt = c.commission_thb ? ` | คอม ฿${c.commission_thb}` : "";
-          return `<option value="${idx}">[฿${Number(c.price_thb || 0).toLocaleString()}${commTxt} | ⭐${c.rating || "-"}] ${esc((c.title || "").slice(0, 72))}</option>`;
+          const revTxt = c.is_reviewed ? "✅รีวิวแล้ว | " : "";
+          return `<option value="${idx}">${revTxt}[฿${Number(c.price_thb || 0).toLocaleString()}${commTxt} | ⭐${c.rating || "-"}] ${esc((c.title || "").slice(0, 68))}</option>`;
         }).join("");
       if (currentVal !== "" && currentHunterItems[Number(currentVal)]) {
         picker.value = currentVal;
@@ -778,16 +809,32 @@
     function updateReelReviewStatus() {
       const box = document.getElementById("reelReviewStatusBanner");
       if (!box) return;
-      if (currentPublishedReview && currentPublishedReview.blog_url) {
+      const pubUrl = (currentPublishedReview && currentPublishedReview.blog_url) || (currentReelAssets && currentReelAssets.review_url) || "";
+      const isAlreadyDb = Boolean((currentPublishedReview && currentPublishedReview.already_in_db) || (currentReelAssets && currentReelAssets.is_reviewed));
+      const revAt = (currentPublishedReview && currentPublishedReview.reviewed_at) || (currentReelAssets && currentReelAssets.reviewed_at) || "";
+
+      if (pubUrl) {
+        const utmUrl = (currentPublishedReview && currentPublishedReview.ad_destination_url) || `${pubUrl}?utm_source=fb_ads`;
         box.className = "p-3 rounded-xl bg-emerald-950/60 border border-emerald-500/40 text-xs flex flex-wrap items-center justify-between gap-2";
         box.innerHTML = `
           <div class="space-y-0.5">
-            <div class="font-bold text-emerald-300">✅ เผยแพร่หน้ารีวิวลง review.bizxthai.com เรียบร้อยแล้ว!</div>
-            <a href="${esc(currentPublishedReview.blog_url)}" target="_blank" class="underline text-sky-300">${esc(currentPublishedReview.blog_url)}</a>
+            <div class="font-bold text-emerald-300">✅ ลงในรีวิวเพจ review.bizxthai.com ไปแล้ว! ${revAt ? `<span class="text-slate-400 font-normal">(${esc(revAt.slice(0, 10))})</span>` : ""}</div>
+            <a href="${esc(pubUrl)}" target="_blank" class="underline text-sky-300">${esc(pubUrl)}</a>
           </div>
           <div class="flex flex-wrap gap-2">
-            <button onclick="copyText('${esc(currentPublishedReview.blog_url)}')" class="px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-white">📋 Copy ลิงก์รีวิว</button>
-            <button onclick="copyText('${esc(currentPublishedReview.ad_destination_url)}')" class="px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white font-semibold">📋 Copy ลิงก์ Ads (+UTM)</button>
+            <button onclick="copyText('${esc(pubUrl)}')" class="px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-white">📋 Copy ลิงก์รีวิว</button>
+            <button onclick="copyText('${esc(utmUrl)}')" class="px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white font-semibold">📋 Copy ลิงก์ Ads (+UTM)</button>
+          </div>
+        `;
+      } else if (isAlreadyDb) {
+        box.className = "p-3 rounded-xl bg-emerald-950/40 border border-emerald-500/40 text-xs flex flex-wrap items-center justify-between gap-2";
+        box.innerHTML = `
+          <div class="space-y-0.5">
+            <div class="font-bold text-emerald-300">✅ สินค้านี้เคยลงรีวิวบน review.bizxthai.com ไปแล้ว ${revAt ? `<span class="text-slate-400 font-normal">(${esc(revAt.slice(0, 10))})</span>` : ""}</div>
+            <div class="text-slate-400">สามารถใช้ลิงก์ Shopee Affiliate ด้านบนปักหมุดใต้คลิป Reel ได้เลย หรือกดสร้างบทความมุมใหม่ได้</div>
+          </div>
+          <div class="flex gap-2">
+            <button onclick="quickPublishReviewPage()" class="px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-orange-600 text-slate-200">✍️ สร้างรีวิวเพิ่มอีกบทความ</button>
           </div>
         `;
       } else if (currentStudioData && currentStudioData.article) {
@@ -808,6 +855,43 @@
             <button onclick="quickPublishReviewPage()" class="px-3 py-1.5 rounded-lg bg-orange-600 hover:bg-orange-500 text-white font-semibold">🚀 สร้าง & เผยแพร่ลงเว็บเลย</button>
           </div>
         `;
+      }
+    }
+
+    function updateReelAffiliateBox() {
+      const inp = document.getElementById("reelAffLinkInput");
+      const testLink = document.getElementById("reelAffTestLink");
+      const pinBox = document.getElementById("reelPinCommentBox");
+      if (!inp || !pinBox) return;
+
+      const affUrl = (currentReelAssets && currentReelAssets.affiliate_link)
+        || (currentStudioData && currentStudioData.product && currentStudioData.product.aff_link)
+        || "";
+      inp.value = affUrl;
+      if (testLink) testLink.href = affUrl || "#";
+
+      const revUrl = (currentPublishedReview && currentPublishedReview.blog_url)
+        || (currentReelAssets && currentReelAssets.review_url)
+        || "";
+      const title = (currentReelAssets && currentReelAssets.title) || "สินค้านี้";
+      const priceTxt = (currentReelAssets && currentReelAssets.price_thb) ? ` (ราคา ~฿${Number(currentReelAssets.price_thb).toLocaleString()})` : "";
+
+      if (currentReelStoryboard && currentReelStoryboard.pinned_comment) {
+        let pc = currentReelStoryboard.pinned_comment;
+        if (affUrl && !pc.includes("shopee.co.th")) {
+          pc += `\n🛒 พิกัดสั่งซื้อตรง (Shopee): ${affUrl}`;
+        }
+        if (revUrl && !pc.includes("review.bizxthai.com")) {
+          pc += `\n📖 อ่านรีวิวฉบับเต็ม: ${revUrl}`;
+        }
+        pinBox.value = pc;
+      } else if (affUrl) {
+        let lines = [
+          `📌 พิกัด${title.slice(0, 60)}${priceTxt}`,
+          `🛒 กดเช็กราคา/โปรล่าสุดใน Shopee: ${affUrl}`,
+        ];
+        if (revUrl) lines.push(`📖 อ่านรีวิวเทียบสเปกเต็มๆ: ${revUrl}`);
+        pinBox.value = lines.join("\n");
       }
     }
 
@@ -935,12 +1019,22 @@
       btn.disabled = true; btn.textContent = "⏳ กำลังดึงรูป Gallery + รีวิว...";
       try {
         const includeReviews = document.getElementById("reelIncludeReviews").checked;
+        const subId = document.getElementById("stSubId").value.trim() || "reel-manual";
         const data = await api("/api/studio/reel-assets", {
           method: "POST",
           headers: {"Content-Type":"application/json"},
-          body: JSON.stringify({ url, include_reviews: includeReviews, refresh }),
+          body: JSON.stringify({ url, sub_id: subId, include_reviews: includeReviews, refresh }),
         });
         currentReelAssets = data;
+        if (data.is_reviewed && (!currentPublishedReview || !currentPublishedReview.blog_url)) {
+          currentPublishedReview = {
+            already_in_db: true,
+            blog_url: data.review_url || "",
+            ad_destination_url: data.review_url ? `${data.review_url}?utm_source=fb_ads` : "",
+            reviewed_at: data.reviewed_at || "",
+            review_title: data.review_title || "",
+          };
+        }
         currentReelImages = [
           ...(data.images || []).map(u => ({ url: u, tag: "สินค้า", selected: true })),
           ...(data.buyer_photos || []).map(u => ({ url: u, tag: "ผู้ซื้อจริง", selected: true })),
@@ -965,8 +1059,9 @@
 
         renderReelGallery();
         renderReelReviews();
+        updateReelAffiliateBox();
         updateReelReviewStatus();
-        toast(`ดึงรูปสำเร็จ ${currentReelImages.length} รูป!`);
+        toast(`ดึงรูปสำเร็จ ${currentReelImages.length} รูป + ลิงก์ Affiliate พร้อมปักหมุด!`);
       } catch (e) {
         toast(e.message, true);
       } finally {
@@ -1047,6 +1142,7 @@
         currentReelStoryboard = data;
         document.getElementById("reelStoryboardBox").classList.remove("hidden");
         renderStoryboardCards();
+        updateReelAffiliateBox();
         toast("สร้าง Storyboard 5 ฉากสำเร็จ!");
       } catch (e) {
         toast(e.message, true);
@@ -1128,8 +1224,8 @@
             item_id: currentReelAssets.item_id || "",
             title: currentReelAssets.title || "Shopee Reel",
             price: currentReelAssets.price_thb || 0,
-            affiliate_link: (currentStudioData && currentStudioData.product && currentStudioData.product.aff_link) || document.getElementById("stUrl").value.trim(),
-            review_url: (currentStudioData && currentStudioData.article && currentStudioData.article.review_url) || "",
+            affiliate_link: (currentReelAssets && currentReelAssets.affiliate_link) || (currentStudioData && currentStudioData.product && currentStudioData.product.aff_link) || document.getElementById("stUrl").value.trim(),
+            review_url: (currentPublishedReview && currentPublishedReview.blog_url) || (currentStudioData && currentStudioData.article && currentStudioData.article.review_url) || "",
             goal,
             use_avatar: useAvatar,
             selected_images: selectedProd,
@@ -1184,6 +1280,7 @@
           <button onclick="copyText('${esc(res.ad_destination_url)}')" class="px-3 py-1 rounded-lg bg-emerald-600 text-white font-semibold">📋 Copy ลิงก์ปลายทาง Ads (+UTM)</button>
         `;
         updateReelReviewStatus();
+        updateReelAffiliateBox();
         toast("เผยแพร่สำเร็จ!");
       } catch (e) {
         toast(e.message, true);

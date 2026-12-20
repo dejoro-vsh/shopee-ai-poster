@@ -22,6 +22,7 @@ load_dotenv()
 from ads_analyzer import evaluate_rules, parse_ad_metrics, run_analysis
 from ads_manager import MetaAdsClient, MetaAdsError
 from ai import call_gemini_with_retry, generate_social_content
+from custom_link_generator import generate_affiliate_link
 from db import (
     add_roi_entry,
     delete_roi_entry,
@@ -117,6 +118,7 @@ class ReelAssetsRequest(BaseModel):
     url: str = ""
     item_id: str = ""
     shop_id: str = ""
+    sub_id: str = "reel-manual"
     include_reviews: bool = True
     refresh: bool = False
 
@@ -293,10 +295,74 @@ def api_products_db(
         min_rate=min_rate,
         limit=limit,
     )
+    _attach_reviewed_status(winners)
     return {"total_in_db": len(db_rows), "count": len(winners), "items": winners}
 
 
 _rebuild_lock = threading.Lock()
+
+
+def _lookup_review_status_map(item_ids: List[str]) -> Dict[str, dict]:
+    """Check posted_history and blog_posts to flag products already reviewed on review.bizxthai.com."""
+    clean_ids = [str(x).strip() for x in item_ids if x and str(x).strip()]
+    result: Dict[str, dict] = {}
+    if not clean_ids:
+        return result
+    try:
+        conn = get_db_connection()
+        try:
+            with conn.cursor() as cur:
+                cur.execute(
+                    "SELECT product_id, posted_at FROM posted_history WHERE product_id = ANY(%s)",
+                    (clean_ids,),
+                )
+                for pid, posted_at in cur.fetchall():
+                    key = str(pid).strip()
+                    result[key] = {
+                        "is_reviewed": True,
+                        "reviewed_at": posted_at.isoformat() if posted_at else "",
+                        "review_url": "",
+                        "review_title": "",
+                    }
+
+                cur.execute(
+                    """
+                    SELECT slug, title, affiliate_link, created_at
+                    FROM blog_posts
+                    WHERE type = 'single' AND slug IS NOT NULL AND slug != ''
+                    ORDER BY created_at DESC NULLS LAST
+                    LIMIT 400
+                    """
+                )
+                blog_rows = cur.fetchall()
+                for iid in clean_ids:
+                    for slug, btitle, baff, bcreated in blog_rows:
+                        if baff and iid in str(baff):
+                            entry = result.setdefault(iid, {"is_reviewed": True, "reviewed_at": ""})
+                            entry["is_reviewed"] = True
+                            entry["review_url"] = f"https://review.bizxthai.com/review/{slug}"
+                            entry["review_title"] = btitle or ""
+                            if not entry.get("reviewed_at") and bcreated:
+                                entry["reviewed_at"] = bcreated.isoformat()
+                            break
+        finally:
+            conn.close()
+    except Exception:
+        pass
+    return result
+
+
+def _attach_reviewed_status(items: List[dict]) -> None:
+    if not items:
+        return
+    status_map = _lookup_review_status_map([str(it.get("item_id") or "") for it in items])
+    for it in items:
+        iid = str(it.get("item_id") or "").strip()
+        info = status_map.get(iid) or {}
+        it["is_reviewed"] = bool(info.get("is_reviewed", False))
+        it["reviewed_at"] = info.get("reviewed_at", "")
+        it["review_url"] = info.get("review_url", "")
+        it["review_title"] = info.get("review_title", "")
 
 
 def _merge_local_comm_cache(items: List[dict]):
@@ -357,6 +423,7 @@ def api_products_rapid(
             min_reviews=min_reviews,
         )[:40]
         _merge_local_comm_cache(winners)
+        _attach_reviewed_status(winners)
         return {
             "remaining_calls": client.remaining_calls,
             "trending_total": len(trending_raw),
@@ -382,7 +449,7 @@ def api_catalog_local(
     limit: int = 40,
 ):
     _require_auth(request)
-    return query_local_catalog(
+    res = query_local_catalog(
         q=q,
         category=category,
         min_price=min_price,
@@ -393,6 +460,8 @@ def api_catalog_local(
         sort_by=sort_by,
         limit=limit,
     )
+    _attach_reviewed_status(res.get("items") or [])
+    return res
 
 
 @app.get("/api/catalog/status")
@@ -854,6 +923,8 @@ def api_studio_reel_assets(request: Request, payload: ReelAssetsRequest):
 
     gallery = _dedupe_urls(rapid_images + db_images)
     buyer_gallery = _dedupe_urls(buyer_photos)[:12]
+    aff_link, clean_target = generate_affiliate_link(target_url, sub_id=payload.sub_id.strip() or "reel-manual")
+    rev_info = _lookup_review_status_map([item_id]).get(str(item_id), {}) if item_id else {}
 
     return {
         "ok": True,
@@ -863,6 +934,12 @@ def api_studio_reel_assets(request: Request, payload: ReelAssetsRequest):
         "price_thb": price,
         "shop_name": shop_name,
         "description": description,
+        "affiliate_link": aff_link,
+        "clean_product_url": clean_target,
+        "is_reviewed": bool(rev_info.get("is_reviewed", False)),
+        "reviewed_at": rev_info.get("reviewed_at", ""),
+        "review_url": rev_info.get("review_url", ""),
+        "review_title": rev_info.get("review_title", ""),
         "images": gallery,
         "buyer_photos": buyer_gallery,
         "pros_reviews": pros_reviews[:8],
@@ -1012,13 +1089,19 @@ def api_studio_export_to_editor(request: Request, payload: ReelExportRequest):
             sc_copy["avatar_pose"] = "none"
         scenes_out.append(sc_copy)
 
+    aff_link = payload.affiliate_link.strip()
+    if "an_redir" not in aff_link and "shp.ee" not in aff_link:
+        src_url = aff_link or (f"https://shopee.co.th/product/{payload.item_id}" if payload.item_id else "")
+        if src_url:
+            aff_link, _ = generate_affiliate_link(src_url, sub_id=safe_dir)
+
     storyboard_data = {
         "created_at": datetime.now(timezone.utc).isoformat(),
         "title": payload.title,
         "slug": safe_dir,
         "item_id": payload.item_id,
         "price_thb": payload.price,
-        "affiliate_link": payload.affiliate_link,
+        "affiliate_link": aff_link,
         "review_url": payload.review_url,
         "goal": payload.goal,
         "use_avatar": payload.use_avatar,
@@ -1033,7 +1116,7 @@ def api_studio_export_to_editor(request: Request, payload: ReelExportRequest):
     lines = [
         f"Title: {payload.title}",
         f"Price: {payload.price} THB | Goal: {payload.goal} | Avatar: {'ON' if payload.use_avatar else 'OFF'}",
-        f"Affiliate Link: {payload.affiliate_link}",
+        f"Affiliate Link: {aff_link}",
         f"Review URL: {payload.review_url}",
         "=" * 50,
     ]
