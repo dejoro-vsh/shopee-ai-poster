@@ -41,14 +41,18 @@ class SocialPoster:
             return None
         return url.replace("cf.shopee.co.th/file/", "down-th.img.susercontent.com/file/")
 
-    def post_all(self, ai_result, image_url, link):
+    def post_all(self, ai_result, image_url, link, post_facebook=True):
         """Helper to post to all configured platforms using specific captions"""
-        cap_fb = ai_result.get('caption_facebook', '').replace("[LINK]", link)
+        # Strip [LINK] from Facebook main caption so outbound links stay in the 1st comment only
+        raw_fb = ai_result.get('caption_facebook', '')
+        cap_fb = raw_fb.replace("[LINK]", "").strip()
         cap_tw = ai_result.get('caption_twitter', '').replace("[LINK]", link)
         cap_line = ai_result.get('caption_line', '').replace("[LINK]", link)
         
         results = {}
-        if self.fb_page_id and self.fb_access_token and cap_fb:
+        if not post_facebook:
+            results['facebook'] = "Skipped (Outside FB_POST_HOURS - Web SEO only)"
+        elif self.fb_page_id and self.fb_access_token and cap_fb:
             results['facebook'] = self.post_to_facebook(cap_fb, image_url=image_url, link=link)
         else:
             results['facebook'] = "Skipped (Missing API Key or Caption)"
@@ -64,6 +68,21 @@ class SocialPoster:
             results['twitter'] = "Skipped (Missing API Key or Caption)"
             
         return results
+
+    def _post_first_comment(self, post_id, link):
+        """Post the review/affiliate link as the 1st comment so the main Facebook caption stays link-free."""
+        try:
+            comment_url = f"https://graph.facebook.com/v21.0/{post_id}/comments"
+            comment_msg = f"📖 อ่านรีวิวฉบับเต็ม (จุดเด่น/ข้อสังเกต) + พิกัดสินค้าได้ที่นี่ครับ:\n{link}"
+            res = self.session.post(
+                comment_url,
+                data={"message": comment_msg, "access_token": self.fb_access_token},
+                timeout=20,
+            )
+            res.raise_for_status()
+            print(f"  💬 First comment with link posted on {post_id}!")
+        except Exception as e:
+            print(f"  ⚠️ Could not post first comment on {post_id}: {e}")
 
     def post_to_facebook(self, message, image_url=None, link=None):
         """Posts to a Facebook Page using Graph API via IPv4 with automatic Feed Link Fallback"""
@@ -111,9 +130,13 @@ class SocialPoster:
                         os.remove(temp_img_path)
                         
                     response.raise_for_status()
-                    post_id = response.json().get('id')
-                    print(f"  ✅ Facebook Photo Post Success! ID: {post_id}")
-                    return f"Success: {post_id}"
+                    res_json = response.json()
+                    photo_id = res_json.get('id')
+                    comment_target = res_json.get('post_id') or photo_id
+                    print(f"  ✅ Facebook Photo Post Success! ID: {comment_target}")
+                    if link and comment_target:
+                        self._post_first_comment(comment_target, link)
+                    return f"Success: {comment_target}"
                 except Exception as e:
                     if os.path.exists(temp_img_path):
                         os.remove(temp_img_path)
@@ -154,6 +177,8 @@ class SocialPoster:
             response.raise_for_status()
             post_id = response.json().get('id')
             print(f"  ✅ Facebook Fast Feed Post Success! ID: {post_id}")
+            if link and post_id:
+                self._post_first_comment(post_id, link)
             return f"Success: {post_id}"
         except Exception as e:
             print("❌ Facebook Feed Post Error:", e)

@@ -1,3 +1,4 @@
+import argparse
 import os
 from datetime import datetime
 from dotenv import load_dotenv
@@ -8,7 +9,25 @@ from social import SocialPoster
 # Load environment variables
 load_dotenv()
 
-def main():
+
+def _should_post_facebook(current_hour: int, force_fb: bool = False) -> bool:
+    """Only post to Facebook Page on scheduled hours (default 10,19 = 2x/day) to protect Page Reach."""
+    if force_fb:
+        return True
+    raw = (os.getenv("FB_POST_HOURS") or "10,19").strip().lower()
+    if raw == "all":
+        return True
+    if raw in ("none", "off", "0"):
+        return False
+    allowed = set()
+    for part in raw.split(","):
+        part = part.strip()
+        if part.isdigit():
+            allowed.add(int(part))
+    return current_hour in allowed
+
+
+def main(force_fb: bool = False):
     print("🚀 Starting Shopee AI Poster...")
     # Initialize DB (create tables if needed)
     init_db()
@@ -174,20 +193,26 @@ def main():
         print(f"✅ Blog published! URL: {blog_url}")
         social_link = blog_url
         
-    # 4. Post to Social Media
-    print("📢 Broadcasting to Social Media...")
+    # 4. Post to Social Media (Facebook gated to FB_POST_HOURS e.g. 10,19; Web SEO runs every round)
+    post_fb_now = _should_post_facebook(current_hour, force_fb=force_fb)
+    if post_fb_now:
+        print(f"📢 Broadcasting to Social Media (Facebook ENABLED for hour {current_hour})...")
+    else:
+        print(f"📢 Web SEO published. Facebook skipped at hour {current_hour} (FB_POST_HOURS={os.getenv('FB_POST_HOURS', '10,19')}).")
+
     poster = SocialPoster()
     results = poster.post_all(
         ai_result=ai_result, 
         image_url=social_image, 
-        link=social_link
+        link=social_link,
+        post_facebook=post_fb_now,
     )
     
     print("✅ Finished!")
     print("Results:", results)
     
-    # If at least one platform succeeded
-    is_any_success = 'Success' in results.values() or any('Success' in str(v) for v in results.values())
+    # Mark posted if blog succeeded OR any social post succeeded (prevents repeating product on Web-only hours)
+    is_any_success = bool(blog_url) or 'Success' in results.values() or any('Success' in str(v) for v in results.values())
     if is_any_success:
         if selected_prod:
             print(f"📝 Saving product {selected_prod['product_id']} to memory to prevent duplicate posts.")
@@ -198,4 +223,7 @@ def main():
         print("⚠️ All posts failed.")
 
 if __name__ == "__main__":
-    main()
+    parser = argparse.ArgumentParser(description="Shopee AI Poster (SEO Blog + Engagement-First Facebook)")
+    parser.add_argument("--force-fb", action="store_true", help="Force posting to Facebook regardless of FB_POST_HOURS")
+    args = parser.parse_args()
+    main(force_fb=args.force_fb)
