@@ -78,6 +78,7 @@
             <button onclick="setHunterMode('db')" id="hm-db" class="px-3.5 py-1.5 rounded-lg text-sm font-semibold bg-orange-600 text-white">💎 คลัง Neon DB</button>
             <button onclick="setHunterMode('local')" id="hm-local" class="px-3.5 py-1.5 rounded-lg text-sm font-semibold bg-slate-800 text-slate-300 border border-slate-700">📦 คลัง Mac CSV</button>
             <button onclick="setHunterMode('rapid')" id="hm-rapid" class="px-3.5 py-1.5 rounded-lg text-sm font-semibold bg-slate-800 text-slate-300 border border-slate-700">🔥 RapidAPI สด</button>
+            <button onclick="setHunterMode('rising')" id="hm-rising" class="px-3.5 py-1.5 rounded-lg text-sm font-semibold bg-slate-800 text-slate-300 border border-slate-700">🚀 ล่าสินค้าใหม่ (Rising Stars)</button>
           </div>
           <div class="flex flex-wrap items-center gap-2">
             <span id="rapidQuotaBadge" class="hidden text-xs px-2.5 py-1 rounded-lg bg-slate-800 text-amber-300 border border-amber-500/30"></span>
@@ -91,6 +92,12 @@
         </div>
 
         <div id="localCatalogMeta" class="hidden text-xs text-slate-300 bg-slate-800/60 border border-slate-700 rounded-xl px-3 py-2 flex flex-wrap items-center justify-between gap-2"></div>
+        <div id="risingBanner" class="hidden text-xs text-slate-200 bg-gradient-to-r from-indigo-950/70 to-emerald-950/50 border border-indigo-500/40 rounded-xl px-3.5 py-2.5 space-y-2">
+          <div class="flex flex-wrap items-center justify-between gap-2">
+            <span>🚀 <b>โหมด Rising Stars:</b> คัดสินค้าที่เพิ่งลงขาย (≤ 90 วัน) หรือยอดขายเดือนนี้พุ่งเทียบยอดสะสม <b>(Velocity)</b> แต่รีวิวยังน้อย (5–500 รีวิว) ก่อนคู่แข่งรุม! กด <b>💰 เช็กค่าคอม + ขาย/เดือน</b> เพื่อคำนวณ % Velocity</span>
+          </div>
+          <div id="risingKeywordsBar" class="hidden flex flex-wrap items-center gap-1.5 pt-1"></div>
+        </div>
 
         <!-- Filters -->
         <div class="grid grid-cols-2 md:grid-cols-7 gap-2.5 pt-1">
@@ -99,6 +106,8 @@
           <input id="fMinPrice" type="number" value="199" placeholder="ราคาขั้นต่ำ" class="px-3 py-2 rounded-xl bg-slate-800 border border-slate-700 text-sm" title="ราคาขั้นต่ำ (บาท)" />
           <input id="fMaxPrice" type="number" value="1500" placeholder="ราคาสูงสุด" class="px-3 py-2 rounded-xl bg-slate-800 border border-slate-700 text-sm" title="ราคาสูงสุด (บาท)" />
           <input id="fMinComm" type="number" value="45" placeholder="คอมขั้นต่ำ(บ.)" class="px-3 py-2 rounded-xl bg-slate-800 border border-slate-700 text-sm" title="ค่าคอมมิชชันขั้นต่ำ (บาท)" />
+          <input id="fMaxReviews" type="number" value="500" placeholder="รีวิวไม่เกิน" class="hidden px-3 py-2 rounded-xl bg-slate-800 border border-slate-700 text-sm" title="จำกัดรีวิวสูงสุดเพื่อหาสินค้าคู่แข่งน้อย" />
+          <input id="fMaxAgeDays" type="number" value="90" placeholder="อายุไม่เกิน(วัน)" class="hidden px-3 py-2 rounded-xl bg-slate-800 border border-slate-700 text-sm" title="อายุสินค้าสูงสุดนับจากวันลงขาย" />
           <input id="fMinSold" type="number" value="100" placeholder="ยอดขายขั้นต่ำ" class="hidden px-3 py-2 rounded-xl bg-slate-800 border border-slate-700 text-sm" title="ยอดขายขั้นต่ำ (ชิ้น)" />
           <select id="fSortBy" class="hidden px-3 py-2 rounded-xl bg-slate-800 border border-slate-700 text-sm"><option value="sold">เรียง: ขายดีสุด</option><option value="commission">เรียง: ค่าคอมสูงสุด</option></select>
           <button onclick="loadHunter(false)" class="px-4 py-2 rounded-xl bg-orange-600 hover:bg-orange-500 text-white text-sm font-semibold">🔍 ค้นหา / กรอง</button>
@@ -496,21 +505,31 @@
       document.getElementById("hm-db").className = mode === "db" ? activeCls : idleCls;
       document.getElementById("hm-local").className = mode === "local" ? activeCls : idleCls;
       document.getElementById("hm-rapid").className = mode === "rapid" ? activeCls : idleCls;
+      document.getElementById("hm-rising").className = mode === "rising" ? "px-3.5 py-1.5 rounded-lg text-sm font-semibold bg-indigo-600 text-white" : idleCls;
 
-      document.getElementById("refreshRapidBtn").classList.toggle("hidden", mode !== "rapid");
+      const isRapidLike = (mode === "rapid" || mode === "rising");
+      document.getElementById("refreshRapidBtn").classList.toggle("hidden", !isRapidLike);
       document.getElementById("rebuildLocalBtn").classList.toggle("hidden", mode !== "local");
       document.getElementById("localCatalogMeta").classList.toggle("hidden", mode !== "local");
+      document.getElementById("risingBanner").classList.toggle("hidden", mode !== "rising");
       document.getElementById("fCategory").classList.toggle("hidden", mode !== "local");
       document.getElementById("fMinSold").classList.toggle("hidden", mode !== "local");
       document.getElementById("fSortBy").classList.toggle("hidden", mode !== "local");
+      document.getElementById("fMaxReviews").classList.toggle("hidden", mode !== "rising");
+      document.getElementById("fMaxAgeDays").classList.toggle("hidden", mode !== "rising");
 
-      const showEnrich = (mode === "local" || mode === "rapid");
+      const showEnrich = (mode === "local" || mode === "rapid" || mode === "rising");
       document.getElementById("enrichRapidBtn").classList.toggle("hidden", !showEnrich);
       document.getElementById("enrichCookieBtn").classList.toggle("hidden", !showEnrich);
       document.getElementById("cookieSetBtn").classList.toggle("hidden", !showEnrich);
-      document.getElementById("fMinComm").classList.toggle("hidden", mode === "rapid");
+      document.getElementById("fMinComm").classList.toggle("hidden", isRapidLike);
       if (mode === "local") document.getElementById("fMinComm").value = 0;
       if (mode === "db" && Number(document.getElementById("fMinComm").value) === 0) document.getElementById("fMinComm").value = 45;
+      loadHunter(false);
+    }
+
+    function pickTrendingKeyword(kw) {
+      document.getElementById("fKeyword").value = kw;
       loadHunter(false);
     }
 
@@ -546,6 +565,25 @@
           `;
           if (!data.exists && (data.feed_files || []).length) {
             metaEl.innerHTML += `<div class="w-full text-amber-300">💡 พบไฟล์ CSV ใน feed/ แล้ว — กดปุ่ม <b>🔄 อัปเดตจากโฟลเดอร์ feed/</b> ด้านบนเพื่อสร้างฐานข้อมูล SQLite</div>`;
+          }
+        } else if (hunterMode === "rising") {
+          const maxRev = document.getElementById("fMaxReviews").value || 500;
+          const maxAge = document.getElementById("fMaxAgeDays").value || 90;
+          data = await api(`/api/products/rising-stars?q=${kw}&min_price=${minP}&max_price=${maxP}&max_reviews=${maxRev}&max_age_days=${maxAge}&refresh=${refreshRapid}`);
+          if (data.remaining_calls) {
+            const qb = document.getElementById("rapidQuotaBadge");
+            qb.textContent = `Omkar RapidAPI เหลือ ${data.remaining_calls}/1,000`;
+            qb.classList.remove("hidden");
+          }
+          const kwBar = document.getElementById("risingKeywordsBar");
+          const kws = data.trending_keywords || [];
+          if (kws.length) {
+            kwBar.classList.remove("hidden");
+            kwBar.innerHTML = `<span class="text-slate-400 mr-1">🔎 คำค้นมาแรงบน Shopee:</span>` +
+              kws.map(k => `<button data-kw="${esc(k)}" onclick="pickTrendingKeyword(this.dataset.kw)" class="px-2 py-0.5 rounded-full bg-slate-800 hover:bg-indigo-600 text-slate-200 border border-slate-700 text-[11px]">${esc(k)}</button>`).join("") +
+              (kw ? ` <button onclick="pickTrendingKeyword('')" class="px-2 py-0.5 rounded-full bg-rose-900/50 text-rose-300 text-[11px]">✕ ล้างคำค้น</button>` : "");
+          } else {
+            kwBar.classList.add("hidden");
           }
         } else {
           data = await api(`/api/products/rapid?min_price=${minP}&max_price=${maxP}&refresh=${refreshRapid}`);
@@ -595,10 +633,14 @@
       currentHunterItems = currentHunterItems.map(c => {
         const hit = map[String(c.item_id)];
         if (!hit) return c;
+        const nextSold = hit.sold || c.sold || 0;
+        const nextMonthly = hit.monthly_sold || c.monthly_sold || 0;
+        const velPct = (nextMonthly > 0) ? Math.min(Math.round((nextMonthly / Math.max(nextSold, nextMonthly)) * 1000) / 10, 100) : c.velocity_pct;
         return {
           ...c,
-          monthly_sold: hit.monthly_sold || c.monthly_sold,
-          sold: hit.sold || c.sold,
+          monthly_sold: nextMonthly,
+          sold: nextSold,
+          velocity_pct: velPct,
           commission_thb: hit.commission_thb,
           commission_rate_pct: hit.commission_rate_pct,
           comm_source: hit.comm_source,
@@ -677,8 +719,22 @@
           const isEst = c.comm_source === "rapidapi_est";
           commHtml = `<div class="text-xs font-semibold ${isEst ? "text-amber-300" : "text-emerald-400"} mt-1">💰 ${isEst ? "~" : ""}คอม ฿${c.commission_thb} (${c.commission_rate_pct || 0}%${isEst ? " Est." : " จริง"})</div>`;
         }
+        let risingBadges = "";
+        if (c.age_days != null || c.velocity_pct != null || (hunterMode === "rising" && (c.rising_reasons || []).length)) {
+          const pills = [];
+          if (c.age_days != null) pills.push(`<span class="text-[10px] px-2 py-0.5 rounded-full bg-indigo-500/20 text-indigo-300 border border-indigo-500/30">🆕 ลงขาย ${c.age_days} วัน</span>`);
+          if (c.velocity_pct != null) pills.push(`<span class="text-[10px] px-2 py-0.5 rounded-full bg-amber-500/20 text-amber-300 border border-amber-500/30 font-semibold">⚡ Velocity ${c.velocity_pct}%</span>`);
+          if (c.reviews > 0 && c.reviews <= 200) pills.push(`<span class="text-[10px] px-2 py-0.5 rounded-full bg-emerald-500/15 text-emerald-300">🟢 คู่แข่งน้อย (${c.reviews} รีวิว)</span>`);
+          if (pills.length) risingBadges = `<div class="flex flex-wrap gap-1 mt-1.5">${pills.join("")}</div>`;
+        }
+        const shortKw = encodeURIComponent((c.title || "").split(/\s+/).slice(0, 4).join(" "));
+        const compCheckRow = hunterMode === "rising" ? `
+          <div class="flex gap-1.5 text-[11px]">
+            <a href="https://www.tiktok.com/search?q=${shortKw}" target="_blank" class="flex-1 text-center py-1 rounded-lg bg-slate-800/80 hover:bg-slate-700 text-slate-300 border border-slate-700">🔍 เช็กคลิป TikTok</a>
+            <a href="https://www.facebook.com/search/videos/?q=${shortKw}" target="_blank" class="flex-1 text-center py-1 rounded-lg bg-slate-800/80 hover:bg-slate-700 text-slate-300 border border-slate-700">🔍 เช็กคลิป FB</a>
+          </div>` : "";
         return `
-        <div class="bg-slate-900 border border-slate-800 rounded-2xl p-3.5 flex flex-col justify-between gap-3 hover:border-slate-700 transition">
+        <div class="bg-slate-900 border ${hunterMode === "rising" ? "border-indigo-500/40" : "border-slate-800"} rounded-2xl p-3.5 flex flex-col justify-between gap-3 hover:border-slate-700 transition">
           <div class="flex gap-3">
             <img src="${esc(c.image_url)}" onerror="this.style.display='none'" class="w-20 h-20 rounded-xl object-cover bg-slate-800 shrink-0" />
             <div class="min-w-0 flex-1">
@@ -695,9 +751,11 @@
                 ${c.monthly_sold ? `<span class="text-sky-300">เดือนนี้ ${Number(c.monthly_sold).toLocaleString()}</span>` : ""}
                 ${c.reviews ? `<span>รีวิว ${Number(c.reviews).toLocaleString()}</span>` : ""}
               </div>
+              ${risingBadges}
               ${commHtml}
             </div>
           </div>
+          ${compCheckRow}
           <div class="flex flex-wrap gap-2">
             <a href="${esc(c.product_link)}" target="_blank" class="px-3 text-center text-xs py-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-200">ดูใน Shopee</a>
             <button onclick="sendToStudio(${idx}, false)" class="flex-1 text-xs py-2 rounded-xl bg-orange-600 hover:bg-orange-500 text-white font-semibold">✍️ ปั้นชุดยิง Ads ➡️</button>

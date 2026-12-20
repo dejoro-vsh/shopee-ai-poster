@@ -294,6 +294,129 @@ def find_db_winners(
     return sorted(out, key=lambda x: (x["commission_thb"] or 0, x["sold"]), reverse=True)[:limit]
 
 
+def _calc_age_days(listed_at: str) -> Optional[int]:
+    s = str(listed_at or "").strip()
+    if not s:
+        return None
+    for fmt in ("%Y-%m-%dT%H:%M:%SZ", "%Y-%m-%dT%H:%M:%S%z", "%Y-%m-%d"):
+        try:
+            dt = datetime.strptime(s[:25], fmt)
+            if dt.tzinfo is None:
+                dt = dt.replace(tzinfo=timezone.utc)
+            delta = (datetime.now(timezone.utc) - dt).days
+            return max(delta, 0)
+        except Exception:
+            continue
+    return None
+
+
+def compute_rising_metrics(c: dict) -> dict:
+    """Compute product freshness (age_days) & monthly velocity (monthly_sold / sold)."""
+    age_days = _calc_age_days(c.get("listed_at") or "")
+    sold = int(c.get("sold") or 0)
+    monthly_sold = int(c.get("monthly_sold") or 0)
+    velocity_pct: Optional[float] = None
+    if monthly_sold > 0:
+        base_sold = max(sold, monthly_sold)
+        velocity_pct = round(min((monthly_sold / base_sold) * 100.0, 100.0), 1)
+
+    reviews = int(c.get("reviews") or 0)
+    price = float(c.get("price_thb") or 0.0)
+    rating = float(c.get("rating") or 0.0)
+
+    reasons: List[str] = []
+    score = 0.0
+
+    if age_days is not None:
+        if age_days <= 14:
+            score += 35.0
+            reasons.append(f"🆕 เพิ่งลงขาย {age_days} วัน")
+        elif age_days <= 30:
+            score += 25.0
+            reasons.append(f"🆕 ลงขาย {age_days} วัน")
+        elif age_days <= 60:
+            score += 15.0
+            reasons.append(f"🗓️ อายุ {age_days} วัน")
+
+    if velocity_pct is not None:
+        if velocity_pct >= 70.0:
+            score += 35.0
+            reasons.append(f"⚡ {velocity_pct:.0f}% ขายได้ในเดือนนี้")
+        elif velocity_pct >= 40.0:
+            score += 22.0
+            reasons.append(f"📈 {velocity_pct:.0f}% ขายในเดือนนี้")
+        elif monthly_sold >= 100:
+            score += 12.0
+            reasons.append(f"📦 ขายเดือนนี้ {monthly_sold:,}")
+
+    if 5 <= reviews <= 150:
+        score += 22.0
+        reasons.append(f"🟢 รีวิวยังน้อย ({reviews}) คู่แข่งยังไม่รุม")
+    elif 151 <= reviews <= 400:
+        score += 12.0
+        reasons.append(f"🟡 รีวิว {reviews} (กำลังโต)")
+
+    if 150 <= price <= 1500:
+        score += 12.0
+    if rating >= 4.7:
+        score += 10.0
+    if c.get("is_official_or_verified"):
+        score += 6.0
+    if c.get("commission_thb") is not None and float(c.get("commission_thb") or 0) >= 35:
+        score += 15.0
+        reasons.append(f"💰 คอม ฿{c['commission_thb']}")
+
+    c["age_days"] = age_days
+    c["velocity_pct"] = velocity_pct
+    c["rising_score"] = round(score, 2)
+    c["rising_reasons"] = reasons
+    return c
+
+
+def filter_rising_stars(
+    items: List[dict],
+    min_price: float = 150.0,
+    max_price: float = 1800.0,
+    min_rating: float = 4.6,
+    min_reviews: int = 5,
+    max_reviews: int = 600,
+    max_age_days: int = 90,
+) -> List[dict]:
+    """Select newly listed or high-velocity products before affiliates saturate them."""
+    seen: Dict[str, dict] = {}
+    for raw in items:
+        c = dict(raw)
+        price = float(c.get("price_thb") or 0)
+        rating = float(c.get("rating") or 0)
+        reviews = int(c.get("reviews") or 0)
+        if price < min_price or price > max_price:
+            continue
+        if rating and rating < min_rating:
+            continue
+        compute_rising_metrics(c)
+        vel = c.get("velocity_pct") or 0.0
+        age = c.get("age_days")
+        # Keep items that either have low review saturation OR strong recency/monthly velocity
+        if reviews < min_reviews and (age is None or age > 30) and int(c.get("sold") or 0) < 30:
+            continue
+        if reviews > max_reviews and vel < 60.0 and (age is None or age > max_age_days):
+            continue
+        if age is not None and age > max_age_days and vel < 45.0 and reviews > 250:
+            continue
+
+        iid = str(c.get("item_id") or "")
+        if not iid:
+            continue
+        if iid not in seen or c["rising_score"] > seen[iid]["rising_score"]:
+            seen[iid] = c
+
+    return sorted(
+        seen.values(),
+        key=lambda x: (x.get("rising_score") or 0, x.get("velocity_pct") or 0, x.get("monthly_sold") or 0),
+        reverse=True,
+    )
+
+
 def ai_pick_winners(candidates: List[dict]) -> dict:
     shortlist = [
         {

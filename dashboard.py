@@ -35,7 +35,9 @@ from db import (
 from find_ad_winners import (
     RapidShopeeClient,
     ai_pick_winners,
+    compute_rising_metrics,
     filter_rapid_candidates,
+    filter_rising_stars,
     find_db_winners,
     load_db_products_map,
     normalize_rapid_item,
@@ -433,6 +435,138 @@ def api_products_rapid(
             "remaining_calls": client.remaining_calls,
             "trending_total": len(trending_raw),
             "flash_total": len(flash_raw),
+            "count": len(winners),
+            "items": winners,
+        }
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=str(e))
+
+
+def _fetch_daily_discover_cached(refresh: bool = False) -> List[dict]:
+    """Optional cached fetch of Shopee Daily Discover (includes monthly_sold + historical_sold)."""
+    cache_dir = os.path.join(BASE_DIR, ".cache")
+    os.makedirs(cache_dir, exist_ok=True)
+    cpath = os.path.join(cache_dir, "daily_discover_th.json")
+    if not refresh and os.path.exists(cpath):
+        try:
+            age_hours = (datetime.now().timestamp() - os.path.getmtime(cpath)) / 3600.0
+            if age_hours <= 6.0:
+                with open(cpath, "r", encoding="utf-8") as f:
+                    return json.load(f)
+        except Exception:
+            pass
+
+    api_key = (os.getenv("RAPIDAPI_KEY") or "").strip()
+    host = (os.getenv("AFFILIATE_RAPIDAPI_HOST") or "shopee-e-commerce-live-affiliate-intelligence.p.rapidapi.com").strip()
+    if not api_key:
+        return []
+    try:
+        res = requests.get(
+            f"https://{host}/v1/rapidapi/trends/daily-discover",
+            headers={"x-rapidapi-host": host, "x-rapidapi-key": api_key},
+            params={"country": "th", "limit": 30},
+            timeout=20,
+        )
+        if res.status_code >= 400:
+            return []
+        raw = res.json().get("items") or []
+        with open(cpath, "w", encoding="utf-8") as f:
+            json.dump(raw, f, ensure_ascii=False)
+        return raw
+    except Exception:
+        return []
+
+
+@app.get("/api/products/rising-stars")
+def api_products_rising_stars(
+    request: Request,
+    q: str = "",
+    min_price: float = 150.0,
+    max_price: float = 1800.0,
+    min_rating: float = 4.6,
+    max_reviews: int = 500,
+    max_age_days: int = 90,
+    refresh: bool = False,
+):
+    _require_auth(request)
+    try:
+        db_map, _ = load_db_products_map()
+        client = RapidShopeeClient(cache_hours=6.0)
+        trending_raw = client.get_trending_products(country="th", refresh=refresh)
+        flash_raw = client.get_flash_sales(country="th", refresh=refresh)
+
+        trending_keywords: List[str] = []
+        try:
+            kw_raw = client.get_trending_searches(country="th", refresh=refresh)
+            for row in kw_raw or []:
+                if isinstance(row, dict):
+                    kw_txt = str(row.get("keyword") or row.get("text") or row.get("name") or row.get("query") or "").strip()
+                else:
+                    kw_txt = str(row or "").strip()
+                if kw_txt and kw_txt not in trending_keywords:
+                    trending_keywords.append(kw_txt)
+        except Exception:
+            pass
+
+        normalized = [normalize_rapid_item(x, "rapid_flash_sale", db_map) for x in flash_raw] + [
+            normalize_rapid_item(x, "rapid_trending", db_map) for x in trending_raw
+        ]
+
+        discover_raw = _fetch_daily_discover_cached(refresh=refresh)
+        for x in discover_raw:
+            if not isinstance(x, dict):
+                continue
+            iid = str(x.get("item_id") or x.get("id") or "").strip()
+            sid = str(x.get("shop_id") or "").strip()
+            if not iid:
+                continue
+            db_row = db_map.get(iid, {})
+            price_val = float(x.get("price") or 0.0)
+            comm_rate = float(db_row.get("commission_rate") or 0) or None
+            comm_thb = float(db_row.get("commission") or 0) or None
+            normalized.append(
+                {
+                    "source": "daily_discover",
+                    "item_id": iid,
+                    "shop_id": sid,
+                    "title": x.get("name") or x.get("title") or "",
+                    "price_thb": price_val,
+                    "discount_pct": int(x.get("discount_pct") or 0),
+                    "rating": round(float(x.get("rating_star") or x.get("rating") or 0.0), 2),
+                    "reviews": int(x.get("review_count") or x.get("rating_count") or 0),
+                    "sold": int(x.get("historical_sold") or x.get("sold") or 0),
+                    "monthly_sold": int(x.get("monthly_sold") or 0),
+                    "likes": int(x.get("likes_count") or 0),
+                    "is_official_or_verified": bool(x.get("is_official_shop") or x.get("is_shopee_verified")),
+                    "commission_rate_pct": comm_rate,
+                    "commission_thb": comm_thb,
+                    "shop_name": x.get("shop_name") or db_row.get("shop_name") or "",
+                    "product_link": x.get("product_url") or x.get("link") or (f"https://shopee.co.th/product/{sid}/{iid}" if sid else ""),
+                    "image_url": x.get("image_url") or x.get("image") or "",
+                    "listed_at": x.get("listed_at") or "",
+                }
+            )
+
+        _merge_local_comm_cache(normalized)
+        kw_filter = q.strip().lower()
+        if kw_filter:
+            normalized = [c for c in normalized if kw_filter in (c.get("title") or "").lower()]
+
+        winners = filter_rising_stars(
+            normalized,
+            min_price=min_price,
+            max_price=max_price,
+            min_rating=min_rating,
+            min_reviews=5,
+            max_reviews=max_reviews,
+            max_age_days=max_age_days,
+        )[:40]
+        _attach_reviewed_status(winners)
+        return {
+            "ok": True,
+            "mode": "rising_stars",
+            "trending_keywords": trending_keywords[:16],
+            "remaining_calls": client.remaining_calls,
             "count": len(winners),
             "items": winners,
         }
