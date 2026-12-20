@@ -196,7 +196,7 @@ def normalize_rapid_item(item: dict, source: str, db_map: Dict[str, dict]) -> di
         "shop_name": shop_obj.get("name") or db_row.get("shop_name") or "",
         "product_link": item.get("link") or f"https://shopee.co.th/product/{item.get('shop_id')}/{item_id}",
         "image_url": item.get("image") or "",
-        "listed_at": item.get("listed_at") or item.get("starts_at") or "",
+        "listed_at": item.get("listed_at") or "",
     }
 
 
@@ -399,9 +399,9 @@ def filter_rising_stars(
         # Keep items that either have low review saturation OR strong recency/monthly velocity
         if reviews < min_reviews and (age is None or age > 30) and int(c.get("sold") or 0) < 30:
             continue
-        if reviews > max_reviews and vel < 60.0 and (age is None or age > max_age_days):
+        if reviews > max_reviews:
             continue
-        if age is not None and age > max_age_days and vel < 45.0 and reviews > 250:
+        if age is not None and age > max_age_days and vel < 45.0:
             continue
 
         iid = str(c.get("item_id") or "")
