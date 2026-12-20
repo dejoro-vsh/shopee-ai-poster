@@ -34,6 +34,7 @@ from db import (
 )
 from find_ad_winners import (
     RapidShopeeClient,
+    _parse_float,
     ai_pick_winners,
     compute_rising_metrics,
     filter_rapid_candidates,
@@ -521,9 +522,9 @@ def api_products_rising_stars(
             if not iid:
                 continue
             db_row = db_map.get(iid, {})
-            price_val = float(x.get("price") or 0.0)
-            comm_rate = float(db_row.get("commission_rate") or 0) or None
-            comm_thb = float(db_row.get("commission") or 0) or None
+            price_val = _parse_float(x.get("price"))
+            comm_rate = _parse_float(db_row.get("commission_rate")) or None
+            comm_thb = _parse_float(db_row.get("commission")) or None
             normalized.append(
                 {
                     "source": "daily_discover",
@@ -531,12 +532,12 @@ def api_products_rising_stars(
                     "shop_id": sid,
                     "title": x.get("name") or x.get("title") or "",
                     "price_thb": price_val,
-                    "discount_pct": int(x.get("discount_pct") or 0),
-                    "rating": round(float(x.get("rating_star") or x.get("rating") or 0.0), 2),
-                    "reviews": int(x.get("review_count") or x.get("rating_count") or 0),
-                    "sold": int(x.get("historical_sold") or x.get("sold") or 0),
-                    "monthly_sold": int(x.get("monthly_sold") or 0),
-                    "likes": int(x.get("likes_count") or 0),
+                    "discount_pct": int(_parse_float(x.get("discount_pct"))),
+                    "rating": round(_parse_float(x.get("rating_star") or x.get("rating")), 2),
+                    "reviews": int(_parse_float(x.get("review_count") or x.get("rating_count"))),
+                    "sold": int(_parse_float(x.get("historical_sold") or x.get("sold"))),
+                    "monthly_sold": int(_parse_float(x.get("monthly_sold"))),
+                    "likes": int(_parse_float(x.get("likes_count"))),
                     "is_official_or_verified": bool(x.get("is_official_shop") or x.get("is_shopee_verified")),
                     "commission_rate_pct": comm_rate,
                     "commission_thb": comm_thb,
