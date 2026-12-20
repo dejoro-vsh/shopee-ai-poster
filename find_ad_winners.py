@@ -375,34 +375,47 @@ def compute_rising_metrics(c: dict) -> dict:
 
 def filter_rising_stars(
     items: List[dict],
-    min_price: float = 150.0,
+    min_price: float = 149.0,
     max_price: float = 1800.0,
     min_rating: float = 4.6,
     min_reviews: int = 5,
-    max_reviews: int = 600,
-    max_age_days: int = 90,
+    max_reviews: int = 800,
+    max_age_days: int = 180,
 ) -> List[dict]:
-    """Select newly listed or high-velocity products before affiliates saturate them."""
+    """Select newly listed, early-traction, or high-velocity physical products before affiliates saturate them."""
     seen: Dict[str, dict] = {}
     for raw in items:
         c = dict(raw)
+        title_str = str(c.get("title") or "").strip()
         price = float(c.get("price_thb") or 0)
         rating = float(c.get("rating") or 0)
         reviews = int(c.get("reviews") or 0)
+        sold = int(c.get("sold") or 0)
+
+        # Exclude digital/local deal vouchers (e.g. [Deal] Viu / Karaoke / Ice Skate)
+        if title_str.lower().startswith("[deal]"):
+            continue
+        if rating < min_rating:
+            continue
         if price < min_price or price > max_price:
             continue
-        if rating and rating < min_rating:
-            continue
+
         compute_rising_metrics(c)
         vel = c.get("velocity_pct") or 0.0
         age = c.get("age_days")
-        # Keep items that either have low review saturation OR strong recency/monthly velocity
-        if reviews < min_reviews and (age is None or age > 30) and int(c.get("sold") or 0) < 30:
+
+        if reviews < min_reviews and sold < 30:
             continue
-        if reviews > max_reviews:
+        if reviews > max_reviews and vel < 35.0:
             continue
-        if age is not None and age > max_age_days and vel < 45.0:
+        if age is not None and age > max_age_days and vel < 25.0:
             continue
+
+        # Ensure early-traction items from local_catalog also carry clear reason badge
+        if c.get("source") == "local_catalog" and not any("คู่แข่ง" in r for r in c.get("rising_reasons", [])):
+            if 30 <= sold <= 1000:
+                c["rising_score"] = round((c.get("rising_score") or 0) + 18.0, 2)
+                c.setdefault("rising_reasons", []).append(f"🌱 ยอดเพิ่งเริ่มวิ่ง ({sold} ชิ้น)")
 
         iid = str(c.get("item_id") or "")
         if not iid:
@@ -412,7 +425,7 @@ def filter_rising_stars(
 
     return sorted(
         seen.values(),
-        key=lambda x: (x.get("rising_score") or 0, x.get("velocity_pct") or 0, x.get("monthly_sold") or 0),
+        key=lambda x: (x.get("rising_score") or 0, x.get("velocity_pct") or 0, x.get("monthly_sold") or 0, x.get("sold") or 0),
         reverse=True,
     )
 

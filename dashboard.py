@@ -443,11 +443,11 @@ def api_products_rapid(
         raise HTTPException(status_code=500, detail=str(e))
 
 
-def _fetch_daily_discover_cached(refresh: bool = False) -> List[dict]:
-    """Optional cached fetch of Shopee Daily Discover (includes monthly_sold + historical_sold)."""
+def _fetch_intelligence_feed_cached(endpoint_path: str, cache_name: str, params: dict, refresh: bool = False) -> List[dict]:
+    """Cached fetch for Shopee Intelligence trend feeds (daily-discover, hot-picks)."""
     cache_dir = os.path.join(BASE_DIR, ".cache")
     os.makedirs(cache_dir, exist_ok=True)
-    cpath = os.path.join(cache_dir, "daily_discover_th.json")
+    cpath = os.path.join(cache_dir, f"{cache_name}.json")
     if not refresh and os.path.exists(cpath):
         try:
             age_hours = (datetime.now().timestamp() - os.path.getmtime(cpath)) / 3600.0
@@ -463,9 +463,9 @@ def _fetch_daily_discover_cached(refresh: bool = False) -> List[dict]:
         return []
     try:
         res = requests.get(
-            f"https://{host}/v1/rapidapi/trends/daily-discover",
+            f"https://{host}{endpoint_path}",
             headers={"x-rapidapi-host": host, "x-rapidapi-key": api_key},
-            params={"country": "th", "limit": 30},
+            params=params,
             timeout=20,
         )
         if res.status_code >= 400:
@@ -478,15 +478,59 @@ def _fetch_daily_discover_cached(refresh: bool = False) -> List[dict]:
         return []
 
 
+def _normalize_intelligence_item(x: dict, source: str, db_map: Dict[str, dict]) -> Optional[dict]:
+    if not isinstance(x, dict):
+        return None
+    iid = str(x.get("item_id") or x.get("id") or "").strip()
+    sid = str(x.get("shop_id") or "").strip()
+    if not iid:
+        return None
+    db_row = db_map.get(iid, {})
+    price_val = _parse_float(x.get("price"))
+    comm_obj = x.get("commission") if isinstance(x.get("commission"), dict) else {}
+    comm_rate = _parse_float(comm_obj.get("total_rate_pct")) or _parse_float(db_row.get("commission_rate")) or None
+    comm_thb = _parse_float(comm_obj.get("total_comm")) or _parse_float(db_row.get("commission")) or None
+    comm_src = "rapidapi_est" if comm_obj.get("total_comm") else ("db" if db_row.get("commission") else None)
+
+    listed_at = str(x.get("listed_at") or "").strip()
+    if not listed_at and x.get("ctime"):
+        try:
+            listed_at = datetime.fromtimestamp(int(x["ctime"]), timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+        except Exception:
+            listed_at = ""
+
+    return {
+        "source": source,
+        "item_id": iid,
+        "shop_id": sid,
+        "title": x.get("name") or x.get("title") or "",
+        "price_thb": price_val,
+        "discount_pct": int(_parse_float(x.get("discount_pct"))),
+        "rating": round(_parse_float(x.get("rating_star") or x.get("rating")), 2),
+        "reviews": int(_parse_float(x.get("review_count") or x.get("rating_count"))),
+        "sold": int(_parse_float(x.get("historical_sold") or x.get("sold"))),
+        "monthly_sold": int(_parse_float(x.get("monthly_sold"))),
+        "likes": int(_parse_float(x.get("liked_count") or x.get("likes_count"))),
+        "is_official_or_verified": bool(x.get("is_official_shop") or x.get("is_shopee_verified") or x.get("is_preferred_plus")),
+        "commission_rate_pct": round(comm_rate, 2) if comm_rate else None,
+        "commission_thb": round(comm_thb, 2) if comm_thb else None,
+        "comm_source": comm_src,
+        "shop_name": x.get("shop_name") or db_row.get("shop_name") or "",
+        "product_link": x.get("product_url") or x.get("link") or (f"https://shopee.co.th/product/{sid}/{iid}" if sid else ""),
+        "image_url": x.get("image_url") or x.get("image") or "",
+        "listed_at": listed_at,
+    }
+
+
 @app.get("/api/products/rising-stars")
 def api_products_rising_stars(
     request: Request,
     q: str = "",
-    min_price: float = 150.0,
+    min_price: float = 149.0,
     max_price: float = 1800.0,
     min_rating: float = 4.6,
-    max_reviews: int = 500,
-    max_age_days: int = 90,
+    max_reviews: int = 800,
+    max_age_days: int = 180,
     refresh: bool = False,
 ):
     _require_auth(request)
@@ -513,40 +557,73 @@ def api_products_rising_stars(
             normalize_rapid_item(x, "rapid_trending", db_map) for x in trending_raw
         ]
 
-        discover_raw = _fetch_daily_discover_cached(refresh=refresh)
+        discover_raw = _fetch_intelligence_feed_cached(
+            "/v1/rapidapi/trends/daily-discover", "daily_discover_th", {"country": "th", "limit": 30}, refresh=refresh
+        )
         for x in discover_raw:
-            if not isinstance(x, dict):
-                continue
-            iid = str(x.get("item_id") or x.get("id") or "").strip()
-            sid = str(x.get("shop_id") or "").strip()
-            if not iid:
-                continue
-            db_row = db_map.get(iid, {})
-            price_val = _parse_float(x.get("price"))
-            comm_rate = _parse_float(db_row.get("commission_rate")) or None
-            comm_thb = _parse_float(db_row.get("commission")) or None
-            normalized.append(
-                {
-                    "source": "daily_discover",
-                    "item_id": iid,
-                    "shop_id": sid,
-                    "title": x.get("name") or x.get("title") or "",
-                    "price_thb": price_val,
-                    "discount_pct": int(_parse_float(x.get("discount_pct"))),
-                    "rating": round(_parse_float(x.get("rating_star") or x.get("rating")), 2),
-                    "reviews": int(_parse_float(x.get("review_count") or x.get("rating_count"))),
-                    "sold": int(_parse_float(x.get("historical_sold") or x.get("sold"))),
-                    "monthly_sold": int(_parse_float(x.get("monthly_sold"))),
-                    "likes": int(_parse_float(x.get("likes_count"))),
-                    "is_official_or_verified": bool(x.get("is_official_shop") or x.get("is_shopee_verified")),
-                    "commission_rate_pct": comm_rate,
-                    "commission_thb": comm_thb,
-                    "shop_name": x.get("shop_name") or db_row.get("shop_name") or "",
-                    "product_link": x.get("product_url") or x.get("link") or (f"https://shopee.co.th/product/{sid}/{iid}" if sid else ""),
-                    "image_url": x.get("image_url") or x.get("image") or "",
-                    "listed_at": x.get("listed_at") or "",
-                }
-            )
+            item_norm = _normalize_intelligence_item(x, "daily_discover", db_map)
+            if item_norm:
+                normalized.append(item_norm)
+
+        hot_raw = _fetch_intelligence_feed_cached(
+            "/v1/rapidapi/trends/hot-picks",
+            "hot_picks_home_living_th",
+            {"country": "th", "preset_key": "home_living", "limit": 20},
+            refresh=refresh,
+        )
+        for x in hot_raw:
+            item_norm = _normalize_intelligence_item(x, "hot_picks", db_map)
+            if item_norm:
+                normalized.append(item_norm)
+
+        # Supplement with early-traction items (sold 40..900) from Mac's local_catalog.db (0 API calls)
+        if os.path.exists(LOCAL_DB_PATH):
+            try:
+                sconn = sqlite3.connect(LOCAL_DB_PATH, timeout=10)
+                sconn.row_factory = sqlite3.Row
+                kw_sql = " AND LOWER(title) LIKE ? " if q.strip() else ""
+                sql_params: list = [min_price, max_price, min_rating]
+                if q.strip():
+                    sql_params.append(f"%{q.strip().lower()}%")
+                rows = sconn.execute(
+                    f"""
+                    SELECT item_id, shop_id, title, price, sold, monthly_sold, rating, reviews,
+                           shop_name, image_url, product_link, commission_thb, commission_rate_pct, comm_source
+                    FROM products
+                    WHERE price BETWEEN ? AND ? AND rating >= ? AND sold BETWEEN 40 AND 900
+                    {kw_sql}
+                    ORDER BY sold DESC
+                    LIMIT 40
+                    """,
+                    sql_params,
+                ).fetchall()
+                sconn.close()
+                for r in rows:
+                    normalized.append(
+                        {
+                            "source": "local_catalog",
+                            "item_id": str(r["item_id"]),
+                            "shop_id": str(r["shop_id"] or ""),
+                            "title": r["title"] or "",
+                            "price_thb": float(r["price"] or 0),
+                            "discount_pct": 0,
+                            "rating": round(float(r["rating"] or 0), 2),
+                            "reviews": int(r["reviews"] or 0),
+                            "sold": int(r["sold"] or 0),
+                            "monthly_sold": int(r["monthly_sold"] or 0),
+                            "likes": 0,
+                            "is_official_or_verified": "Official" in str(r["shop_name"] or ""),
+                            "commission_rate_pct": round(float(r["commission_rate_pct"] or 0), 2) if r["commission_rate_pct"] else None,
+                            "commission_thb": round(float(r["commission_thb"] or 0), 2) if r["commission_thb"] else None,
+                            "comm_source": r["comm_source"],
+                            "shop_name": r["shop_name"] or "",
+                            "product_link": r["product_link"] or "",
+                            "image_url": r["image_url"] or "",
+                            "listed_at": "",
+                        }
+                    )
+            except Exception:
+                pass
 
         _merge_local_comm_cache(normalized)
         kw_filter = q.strip().lower()

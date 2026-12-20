@@ -106,8 +106,8 @@
           <input id="fMinPrice" type="number" value="199" placeholder="ราคาขั้นต่ำ" class="px-3 py-2 rounded-xl bg-slate-800 border border-slate-700 text-sm" title="ราคาขั้นต่ำ (บาท)" />
           <input id="fMaxPrice" type="number" value="1500" placeholder="ราคาสูงสุด" class="px-3 py-2 rounded-xl bg-slate-800 border border-slate-700 text-sm" title="ราคาสูงสุด (บาท)" />
           <input id="fMinComm" type="number" value="45" placeholder="คอมขั้นต่ำ(บ.)" class="px-3 py-2 rounded-xl bg-slate-800 border border-slate-700 text-sm" title="ค่าคอมมิชชันขั้นต่ำ (บาท)" />
-          <input id="fMaxReviews" type="number" value="500" placeholder="รีวิวไม่เกิน" class="hidden px-3 py-2 rounded-xl bg-slate-800 border border-slate-700 text-sm" title="จำกัดรีวิวสูงสุดเพื่อหาสินค้าคู่แข่งน้อย" />
-          <input id="fMaxAgeDays" type="number" value="90" placeholder="อายุไม่เกิน(วัน)" class="hidden px-3 py-2 rounded-xl bg-slate-800 border border-slate-700 text-sm" title="อายุสินค้าสูงสุดนับจากวันลงขาย" />
+          <input id="fMaxReviews" type="number" value="800" placeholder="รีวิวไม่เกิน" class="hidden px-3 py-2 rounded-xl bg-slate-800 border border-slate-700 text-sm" title="จำกัดรีวิวสูงสุดเพื่อหาสินค้าคู่แข่งน้อย" />
+          <input id="fMaxAgeDays" type="number" value="180" placeholder="อายุไม่เกิน(วัน)" class="hidden px-3 py-2 rounded-xl bg-slate-800 border border-slate-700 text-sm" title="อายุสินค้าสูงสุดนับจากวันลงขาย" />
           <input id="fMinSold" type="number" value="100" placeholder="ยอดขายขั้นต่ำ" class="hidden px-3 py-2 rounded-xl bg-slate-800 border border-slate-700 text-sm" title="ยอดขายขั้นต่ำ (ชิ้น)" />
           <select id="fSortBy" class="hidden px-3 py-2 rounded-xl bg-slate-800 border border-slate-700 text-sm"><option value="sold">เรียง: ขายดีสุด</option><option value="commission">เรียง: ค่าคอมสูงสุด</option></select>
           <button onclick="loadHunter(false)" class="px-4 py-2 rounded-xl bg-orange-600 hover:bg-orange-500 text-white text-sm font-semibold">🔍 ค้นหา / กรอง</button>
@@ -524,6 +524,7 @@
       document.getElementById("cookieSetBtn").classList.toggle("hidden", !showEnrich);
       document.getElementById("fMinComm").classList.toggle("hidden", isRapidLike);
       if (mode === "local") document.getElementById("fMinComm").value = 0;
+      if (mode === "rising" && Number(document.getElementById("fMinPrice").value) === 199) document.getElementById("fMinPrice").value = 149;
       if (mode === "db" && Number(document.getElementById("fMinComm").value) === 0) document.getElementById("fMinComm").value = 45;
       loadHunter(false);
     }
