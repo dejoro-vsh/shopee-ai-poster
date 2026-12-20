@@ -226,6 +226,21 @@ def serve_home():
         return HTMLResponse(content=f.read())
 
 
+@app.get("/api/health")
+def api_health():
+    editor_dir = _get_video_editor_root()
+    return {
+        "ok": True,
+        "service": "shopee-dashboard",
+        "port": int(os.getenv("DASHBOARD_PORT") or 8080),
+        "python": sys.version.split()[0],
+        "video_editor_dir": editor_dir,
+        "video_editor_exists": os.path.isdir(editor_dir),
+        "local_catalog_exists": os.path.exists(LOCAL_DB_PATH),
+        "timestamp": datetime.now(timezone.utc).isoformat(),
+    }
+
+
 @app.get("/api/auth/status")
 def auth_status(request: Request):
     pw = _expected_password()
