@@ -47,7 +47,7 @@ from local_catalog import (
     rebuild_local_catalog,
     upsert_commission_cache,
 )
-from publish_manual_review import fetch_or_build_product
+from publish_manual_review import fetch_or_build_product, parse_shop_item, resolve_shopee_url
 from publisher import BlogPublisher
 
 
@@ -111,6 +111,40 @@ class StudioPublishRequest(BaseModel):
     title: str
     content: str
     excerpt: str = ""
+
+
+class ReelAssetsRequest(BaseModel):
+    url: str = ""
+    item_id: str = ""
+    shop_id: str = ""
+    include_reviews: bool = True
+    refresh: bool = False
+
+
+class ReelStoryboardRequest(BaseModel):
+    title: str
+    price: float = 0.0
+    description: str = ""
+    images: List[str] = []
+    buyer_photos: List[str] = []
+    pros_reviews: List[str] = []
+    cons_reviews: List[str] = []
+    goal: str = "organic"
+    use_avatar: bool = True
+
+
+class ReelExportRequest(BaseModel):
+    slug: str = ""
+    item_id: str = ""
+    title: str
+    price: float = 0.0
+    affiliate_link: str = ""
+    review_url: str = ""
+    goal: str = "organic"
+    use_avatar: bool = True
+    selected_images: List[str] = []
+    buyer_photos: List[str] = []
+    scenes: List[dict] = []
 
 
 class AiAnalyzeAdRequest(BaseModel):
@@ -619,6 +653,392 @@ def api_studio_publish(request: Request, payload: StudioPublishRequest):
         "ok": True,
         "blog_url": blog_url,
         "ad_destination_url": f"{blog_url}?utm_source=fb_ads&utm_campaign={payload.slug.strip()}",
+    }
+
+
+def _normalize_shopee_img(val: str) -> str:
+    s = str(val or "").strip()
+    if not s:
+        return ""
+    if s.startswith("http://") or s.startswith("https://"):
+        return s
+    if s.startswith("//"):
+        return f"https:{s}"
+    return f"https://down-th.img.susercontent.com/file/{s.lstrip('/')}"
+
+
+def _dedupe_urls(urls: List[str]) -> List[str]:
+    seen = set()
+    out: List[str] = []
+    for u in urls:
+        norm = _normalize_shopee_img(u)
+        if norm and norm not in seen:
+            seen.add(norm)
+            out.append(norm)
+    return out
+
+
+def _get_video_editor_root() -> str:
+    default_dir = "/Users/mac/AI-Video-Editor" if sys.platform == "darwin" else os.path.join(BASE_DIR, "reel_exports")
+    return (os.getenv("VIDEO_EDITOR_DIR") or default_dir).strip()
+
+
+@app.post("/api/studio/reel-assets")
+def api_studio_reel_assets(request: Request, payload: ReelAssetsRequest):
+    _require_auth(request)
+    raw_url = payload.url.strip()
+    item_id = payload.item_id.strip()
+    shop_id = payload.shop_id.strip()
+
+    if raw_url and (not item_id or not shop_id):
+        resolved = resolve_shopee_url(raw_url)
+        ext_item, ext_shop = parse_shop_item(resolved)
+        item_id = item_id or (ext_item or "")
+        shop_id = shop_id or (ext_shop or "")
+
+    target_url = f"https://shopee.co.th/product/{shop_id}/{item_id}" if (shop_id and item_id) else raw_url
+    if not target_url and not item_id:
+        raise HTTPException(status_code=400, detail="กรุณาระบุลิงก์ Shopee หรือ item_id/shop_id ก่อน")
+
+    title = ""
+    description = ""
+    price = 0.0
+    shop_name = ""
+    db_images: List[str] = []
+    warnings: List[str] = []
+
+    if item_id:
+        try:
+            conn = get_db_connection()
+            try:
+                with conn.cursor() as cur:
+                    cur.execute(
+                        "SELECT title, price, image_url, description, shop_name FROM shopee_products WHERE item_id = %s LIMIT 1",
+                        (str(item_id),),
+                    )
+                    row = cur.fetchone()
+                    if row:
+                        title = row[0] or ""
+                        price = float(row[1] or 0)
+                        if row[2]:
+                            db_images.append(row[2])
+                        description = row[3] or ""
+                        shop_name = row[4] or ""
+            finally:
+                conn.close()
+        except Exception:
+            pass
+
+        if os.path.exists(LOCAL_DB_PATH):
+            try:
+                sconn = sqlite3.connect(LOCAL_DB_PATH)
+                try:
+                    srow = sconn.execute(
+                        "SELECT title, price_thb, description, image_url, all_images, shop_name, shop_id FROM local_products WHERE item_id = ? LIMIT 1",
+                        (str(item_id),),
+                    ).fetchone()
+                    if srow:
+                        title = title or (srow[0] or "")
+                        price = price or float(srow[1] or 0)
+                        description = description or (srow[2] or "")
+                        if srow[3]:
+                            db_images.append(srow[3])
+                        if srow[4]:
+                            try:
+                                extra = json.loads(srow[4]) if str(srow[4]).strip().startswith("[") else re.split(r"[\s,|]+", str(srow[4]))
+                                db_images.extend([str(x) for x in extra if x])
+                            except Exception:
+                                pass
+                        shop_name = shop_name or (srow[5] or "")
+                        shop_id = shop_id or str(srow[6] or "")
+                finally:
+                    sconn.close()
+            except Exception:
+                pass
+
+    rapid_images: List[str] = []
+    buyer_photos: List[str] = []
+    pros_reviews: List[str] = []
+    cons_reviews: List[str] = []
+    remaining_calls = None
+
+    client = RapidShopeeClient(cache_hours=24.0)
+    if client.api_key and target_url:
+        try:
+            detail = client.get_product_details(target_url, country="th", refresh=payload.refresh)
+            remaining_calls = client.remaining_calls
+            if isinstance(detail, dict):
+                title = detail.get("name") or title
+                if not description:
+                    description = detail.get("description") or ""
+                elif detail.get("description") and len(str(detail.get("description"))) > len(description):
+                    description = detail.get("description") or description
+                if not price and detail.get("price"):
+                    try:
+                        price = float(detail.get("price"))
+                    except Exception:
+                        pass
+                shop_obj = detail.get("shop") or {}
+                shop_name = shop_obj.get("name") or shop_name
+                shop_id = shop_id or str(detail.get("shop_id") or shop_obj.get("id") or "")
+                item_id = item_id or str(detail.get("id") or "")
+
+                raw_imgs = detail.get("images") or []
+                if isinstance(raw_imgs, list):
+                    rapid_images.extend([str(x) for x in raw_imgs if x])
+                for var in detail.get("variations") or []:
+                    for opt in (var.get("options") or []):
+                        if isinstance(opt, dict) and opt.get("image"):
+                            rapid_images.append(str(opt["image"]))
+        except Exception as e:
+            warnings.append(f"RapidAPI /products/details: {str(e)[:140]}")
+
+        if payload.include_reviews and shop_id:
+            try:
+                reviews = client.get_shop_reviews(shop_id, country="th", refresh=payload.refresh)
+                remaining_calls = client.remaining_calls or remaining_calls
+                for rv in reviews:
+                    if not isinstance(rv, dict):
+                        continue
+                    rv_item_ids = [
+                        str(rv.get("item_id") or ""),
+                        *[str(pi.get("item_id") or "") for pi in (rv.get("product_items") or []) if isinstance(pi, dict)],
+                    ]
+                    same_item = bool(item_id and item_id in rv_item_ids)
+                    comment = str(rv.get("comment") or rv.get("text") or rv.get("content") or "").strip()
+                    try:
+                        stars = float(rv.get("rating_star") or rv.get("rating") or rv.get("star") or 5)
+                    except Exception:
+                        stars = 5.0
+
+                    for pkey in ("images", "photos"):
+                        pvals = rv.get(pkey) or []
+                        if isinstance(pvals, list):
+                            for pv in pvals:
+                                u = pv.get("url") if isinstance(pv, dict) else str(pv)
+                                if u:
+                                    if same_item:
+                                        buyer_photos.insert(0, u)
+                                    else:
+                                        buyer_photos.append(u)
+
+                    if comment:
+                        label = f"[{int(round(stars))}★] {comment[:220]}"
+                        if stars <= 3.0:
+                            cons_reviews.append(label)
+                        elif stars >= 4.0:
+                            pros_reviews.append(label)
+            except Exception as e:
+                warnings.append(f"ดึงรีวิวร้านไม่สำเร็จ ({str(e)[:120]}) — ใช้เฉพาะรูปและสเปกสินค้า")
+    elif not client.api_key:
+        warnings.append("ยังไม่ได้ตั้งค่า RAPIDAPI_KEY ใน .env (แสดงเฉพาะรูปจากฐานข้อมูล)")
+
+    gallery = _dedupe_urls(rapid_images + db_images)
+    buyer_gallery = _dedupe_urls(buyer_photos)[:12]
+
+    return {
+        "ok": True,
+        "item_id": item_id,
+        "shop_id": shop_id,
+        "title": title,
+        "price_thb": price,
+        "shop_name": shop_name,
+        "description": description,
+        "images": gallery,
+        "buyer_photos": buyer_gallery,
+        "pros_reviews": pros_reviews[:8],
+        "cons_reviews": cons_reviews[:6],
+        "remaining_calls": remaining_calls,
+        "warnings": warnings,
+    }
+
+
+@app.post("/api/studio/reel-storyboard")
+def api_studio_reel_storyboard(request: Request, payload: ReelStoryboardRequest):
+    _require_auth(request)
+    all_imgs = _dedupe_urls(payload.images + payload.buyer_photos)
+    if not all_imgs:
+        raise HTTPException(status_code=400, detail="กรุณาเลือกรูปสินค้าอย่างน้อย 1 รูปก่อนสร้าง Storyboard")
+
+    goal_mode = "ads" if payload.goal == "ads" else "organic"
+    goal_desc = (
+        "เป้าหมาย: ยิง Facebook Reels Ads (กระตุ้นคลิกอ่านรีวิว/กดซื้อในคอมเมนต์ปักหมุด เลี่ยงคำเคลมเกินจริงตามนโยบาย Meta)"
+        if goal_mode == "ads"
+        else "เป้าหมาย: Organic Reel ปั้นผู้ติดตามเพจ 'นายรีวิว' สไตล์บ้านๆ จริงใจ ชวนคนดูคอมเมนต์ถามสเปก/งบ ไว้ท้ายคลิป"
+    )
+    avatar_desc = (
+        "ให้แสดงอวาตาร์การ์ตูน 'นายรีวิว' มุมขวาบน/ล่างประกอบแต่ละฉาก เลือก avatar_pose จาก [pointing_top_right, thinking, thumbs_up, warning_hand, wave_cta]"
+        if payload.use_avatar
+        else "ไม่ใช้อวาตาร์ (use_avatar=false): ให้ avatar_pose='none' ทุกฉาก โฟกัสรูปสินค้าขยายเต็มจอ + Sticky Note ตัวใหญ่"
+    )
+    img_menu = "\n".join([f"- รูปที่ {idx + 1}: {u}" for idx, u in enumerate(all_imgs[:12])])
+    pros_txt = "\n".join(payload.pros_reviews[:5]) or "ไม่มีข้อมูลรีวิว 4-5 ดาวเพิ่มเติม (ให้ดึงจากสเปกสินค้า)"
+    cons_txt = "\n".join(payload.cons_reviews[:4]) or "ไม่มีรีวิว 1-3 ดาว (ให้ดึงข้อควรระวังหรือข้อสังเกตเชิงเหตุผลจากสเปก เช่น ขนาด/การดูแล/ความคุ้มค่าเทียบงบ)"
+
+    prompt = f"""
+    คุณคือผู้กำกับคลิป Motion Graphic Reel แนวตั้ง 9:16 (24-28 วินาที) สำหรับเพจ 'นายรีวิว' (ไม่มีของจริงถ่าย ใช้รูปสินค้า + Sticky Note + Floating Text + Animation แทน)
+    {goal_desc}
+    {avatar_desc}
+
+    ข้อมูลสินค้า:
+    - ชื่อสินค้า: {payload.title}
+    - ราคา: {payload.price} บาท
+    - รายละเอียด: {payload.description[:700]}
+
+    ภาพที่มีให้เลือกใช้ (ต้องเลือก image_url จากรายการนี้เท่านั้น):
+    {img_menu}
+
+    รีวิวจุดเด่น (4-5 ดาว):
+    {pros_txt}
+
+    รีวิวจุดสังเกต/ข้อควรระวัง (1-3 ดาว หรือข้อสังเกตจากสเปก):
+    {cons_txt}
+
+    ออกแบบ Storyboard 5 ฉาก (scenes) ส่งคืน JSON:
+    {{
+      "hook_title": "พาดหัวปกคลิปสั้น 4-7 คำ",
+      "total_duration_sec": 26,
+      "pinned_comment": "ข้อความคอมเมนต์ปักหมุดที่เหมาะกับเป้าหมาย",
+      "scenes": [
+        {{
+          "scene": 1,
+          "time_range": "0-3s",
+          "purpose": "Hook หยุดนิ้ว / ตั้งคำถาม",
+          "image_url": "URL จากรายการด้านบน",
+          "motion_effect": "pop_bounce_card",
+          "sticky_note": "คำสั้นๆ บนกระดาษโน้ต 4-8 คำ (เช่น ราคาหลักร้อยคุ้มจริงไหม?)",
+          "floating_text": "ตัวหนังสือลอยเน้นตัวเลขหรือคีย์เวิร์ดสั้นๆ",
+          "avatar_pose": "pointing_top_right",
+          "voiceover_th": "บทพากย์ภาษาไทยสั้นกระชับ 1-2 ประโยค"
+        }}
+      ]
+    }}
+    เงื่อนไขสำคัญ:
+    - สร้างให้ครบ 5 ฉาก: Scene 1 (0-3s Hook), Scene 2 (3-10s สรรพคุณ/จุดเด่นหลัก), Scene 3 (10-16s รายละเอียด/รีวิวผู้ใช้จริง), Scene 4 (16-22s ข้อสังเกต/จุดที่ต้องรู้ก่อนซื้ออย่างจริงใจ), Scene 5 (22-26s สรุปความคุ้มค่า + CTA)
+    - เลือก motion_effect จาก: ken_burns_zoom_in, pan_left_to_right, pop_bounce_card, split_compare, cta_pulse
+    - sticky_note ต้องสั้นอ่านจบใน 1.5 วินาที (ไม่เกิน 8 คำ)
+    """
+    result = call_gemini_with_retry(prompt)
+    if not result or not isinstance(result.get("scenes"), list):
+        raise HTTPException(status_code=500, detail="Gemini ไม่สามารถสร้าง Storyboard 5 ฉากได้ กรุณาลองใหม่")
+
+    allowed_set = set(all_imgs)
+    cleaned_scenes = []
+    for idx, sc in enumerate(result["scenes"][:5]):
+        img_u = str(sc.get("image_url") or "").strip()
+        if img_u not in allowed_set:
+            img_u = all_imgs[idx % len(all_imgs)]
+        cleaned_scenes.append(
+            {
+                "scene": int(sc.get("scene") or (idx + 1)),
+                "time_range": sc.get("time_range") or f"{idx * 5}-{(idx + 1) * 5}s",
+                "purpose": sc.get("purpose") or "",
+                "image_url": img_u,
+                "motion_effect": sc.get("motion_effect") or "ken_burns_zoom_in",
+                "sticky_note": sc.get("sticky_note") or "",
+                "floating_text": sc.get("floating_text") or "",
+                "avatar_pose": (sc.get("avatar_pose") or "pointing_top_right") if payload.use_avatar else "none",
+                "voiceover_th": sc.get("voiceover_th") or "",
+            }
+        )
+
+    return {
+        "ok": True,
+        "goal": goal_mode,
+        "use_avatar": payload.use_avatar,
+        "hook_title": result.get("hook_title") or payload.title[:40],
+        "total_duration_sec": int(result.get("total_duration_sec") or 26),
+        "pinned_comment": result.get("pinned_comment") or "",
+        "scenes": cleaned_scenes,
+    }
+
+
+@app.post("/api/studio/export-to-editor")
+def api_studio_export_to_editor(request: Request, payload: ReelExportRequest):
+    _require_auth(request)
+    raw_name = payload.slug.strip() or payload.item_id.strip() or re.sub(r"[^a-zA-Z0-9_-]+", "-", payload.title[:30])
+    safe_dir = re.sub(r"[^a-zA-Z0-9_-]+", "-", raw_name).strip("-") or f"reel-{int(datetime.now().timestamp())}"
+
+    editor_root = _get_video_editor_root()
+    bundle_dir = os.path.join(editor_root, "Incoming_Reels", safe_dir)
+    images_dir = os.path.join(bundle_dir, "images")
+    os.makedirs(images_dir, exist_ok=True)
+
+    scene_imgs = [str(sc.get("image_url") or "") for sc in payload.scenes if sc.get("image_url")]
+    all_urls = _dedupe_urls(payload.selected_images + payload.buyer_photos + scene_imgs)
+
+    url_to_local: Dict[str, str] = {}
+    failed_urls: List[str] = []
+    for idx, img_url in enumerate(all_urls, start=1):
+        try:
+            resp = requests.get(img_url, headers={"User-Agent": "Mozilla/5.0"}, timeout=15)
+            resp.raise_for_status()
+            ctype = (resp.headers.get("Content-Type") or "").lower()
+            ext = ".png" if "png" in ctype else (".webp" if "webp" in ctype else ".jpg")
+            fname = f"{idx:02d}{ext}"
+            fpath = os.path.join(images_dir, fname)
+            with open(fpath, "wb") as f:
+                f.write(resp.content)
+            url_to_local[img_url] = f"images/{fname}"
+        except Exception:
+            failed_urls.append(img_url)
+
+    scenes_out = []
+    for sc in payload.scenes:
+        sc_copy = dict(sc)
+        u = _normalize_shopee_img(str(sc_copy.get("image_url") or ""))
+        sc_copy["image_url"] = u
+        sc_copy["local_image"] = url_to_local.get(u, "")
+        if not payload.use_avatar:
+            sc_copy["avatar_pose"] = "none"
+        scenes_out.append(sc_copy)
+
+    storyboard_data = {
+        "created_at": datetime.now(timezone.utc).isoformat(),
+        "title": payload.title,
+        "slug": safe_dir,
+        "item_id": payload.item_id,
+        "price_thb": payload.price,
+        "affiliate_link": payload.affiliate_link,
+        "review_url": payload.review_url,
+        "goal": payload.goal,
+        "use_avatar": payload.use_avatar,
+        "avatar_dir_hint": os.path.join(editor_root, "assets", "avatar"),
+        "downloaded_images": url_to_local,
+        "scenes": scenes_out,
+    }
+    storyboard_path = os.path.join(bundle_dir, "storyboard.json")
+    with open(storyboard_path, "w", encoding="utf-8") as f:
+        json.dump(storyboard_data, f, ensure_ascii=False, indent=2)
+
+    lines = [
+        f"Title: {payload.title}",
+        f"Price: {payload.price} THB | Goal: {payload.goal} | Avatar: {'ON' if payload.use_avatar else 'OFF'}",
+        f"Affiliate Link: {payload.affiliate_link}",
+        f"Review URL: {payload.review_url}",
+        "=" * 50,
+    ]
+    for sc in scenes_out:
+        lines.extend([
+            f"Scene {sc.get('scene')} [{sc.get('time_range')}] ({sc.get('purpose')})",
+            f"  Local Image: {sc.get('local_image') or sc.get('image_url')}",
+            f"  Motion: {sc.get('motion_effect')} | Avatar Pose: {sc.get('avatar_pose')}",
+            f"  Sticky Note: {sc.get('sticky_note')}",
+            f"  Floating Text: {sc.get('floating_text')}",
+            f"  Voiceover (TH): {sc.get('voiceover_th')}",
+            "-" * 40,
+        ])
+    script_path = os.path.join(bundle_dir, "script.txt")
+    with open(script_path, "w", encoding="utf-8") as f:
+        f.write("\n".join(lines))
+
+    return {
+        "ok": True,
+        "export_dir": bundle_dir,
+        "downloaded_count": len(url_to_local),
+        "failed_count": len(failed_urls),
+        "storyboard_path": storyboard_path,
+        "script_path": script_path,
     }
 
 

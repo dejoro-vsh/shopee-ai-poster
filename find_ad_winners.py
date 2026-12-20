@@ -109,6 +109,29 @@ class RapidShopeeClient:
         data = self._get("/search/trending", {"country": country}, "trending_searches", refresh=refresh)
         return data.get("results") or []
 
+    def get_product_details(self, product: str, country: str = "th", refresh: bool = False) -> dict:
+        """Fetch full product listing details (gallery images, description, attributes, shop)."""
+        slug_key = re.sub(r"[^a-zA-Z0-9_-]", "_", str(product))[-60:]
+        return self._get(
+            "/products/details",
+            {"country": country, "product": str(product)},
+            f"prod_detail_{slug_key}",
+            refresh=refresh,
+        )
+
+    def get_shop_reviews(self, shop: str, country: str = "th", refresh: bool = False) -> List[dict]:
+        """Fetch shop buyer reviews (20/page) including star rating, comments, and buyer photos."""
+        slug_key = re.sub(r"[^a-zA-Z0-9_-]", "_", str(shop))[-40:]
+        data = self._get(
+            "/shops/reviews",
+            {"country": country, "shop": str(shop)},
+            f"shop_reviews_{slug_key}",
+            refresh=refresh,
+        )
+        if isinstance(data, list):
+            return data
+        return data.get("results") or data.get("reviews") or []
+
 
 def load_db_products_map() -> Tuple[Dict[str, dict], List[dict]]:
     """Load shopee_products from Neon DB as (item_id -> row map, full rows)."""
