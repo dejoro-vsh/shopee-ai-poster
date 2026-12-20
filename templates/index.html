@@ -113,10 +113,35 @@
     <!-- TAB 2: STUDIO -->
     <section id="panel-studio" class="hidden space-y-4">
       <div class="bg-slate-900 border border-slate-800 rounded-2xl p-4 space-y-3">
-        <h2 class="font-bold text-lg text-white">สร้างบทความ AI SEO + ชุดข้อความยิง Ads อัตโนมัติ</h2>
+        <div class="flex flex-wrap items-center justify-between gap-2">
+          <h2 class="font-bold text-lg text-white">สร้างบทความ AI SEO + ชุดข้อความยิง Ads อัตโนมัติ</h2>
+          <button onclick="switchTab('hunter')" class="px-3 py-1.5 rounded-xl bg-slate-800 hover:bg-slate-700 text-xs text-slate-200 border border-slate-700">🏆 กลับไปเลือกจากหน้าหาสินค้า</button>
+        </div>
+
+        <!-- Product Picker directly inside Studio -->
+        <div class="bg-slate-950/80 border border-indigo-500/30 rounded-xl p-3 space-y-2">
+          <div class="flex flex-wrap items-center justify-between gap-2">
+            <label class="text-xs font-semibold text-indigo-300">🛒 เลือกสินค้าจากหน้า "หาสินค้ายิง Ads" ได้เลย (ไม่ต้องก๊อปลิงก์มาวางเอง)</label>
+            <button onclick="populateStudioPicker(true)" class="text-[11px] px-2.5 py-1 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-300">🔄 อัปเดตรายการสินค้า</button>
+          </div>
+          <div class="flex flex-wrap gap-2">
+            <select id="stProductPicker" onchange="pickProductForStudio(this.value)" class="flex-1 min-w-[260px] px-3 py-2 rounded-xl bg-slate-800 border border-slate-700 text-xs text-slate-100">
+              <option value="">-- เลือกสินค้าจากรายการที่ค้นหาไว้ --</option>
+            </select>
+            <button onclick="pickAndFetchReel()" class="px-3.5 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-semibold">📦 ดึง Gallery ทำ Reel ทันที</button>
+          </div>
+          <div id="stSelectedBanner" class="hidden flex items-center gap-3 p-2.5 rounded-xl bg-slate-900 border border-slate-800 text-xs">
+            <img id="stSelThumb" src="" class="w-12 h-12 rounded-lg object-cover bg-slate-800 shrink-0" />
+            <div class="min-w-0 flex-1">
+              <div id="stSelTitle" class="font-semibold text-white truncate"></div>
+              <div id="stSelMeta" class="text-slate-400 mt-0.5"></div>
+            </div>
+          </div>
+        </div>
+
         <div class="grid grid-cols-1 md:grid-cols-3 gap-3">
           <div class="md:col-span-2">
-            <label class="block text-xs text-slate-400 mb-1">ลิงก์สินค้า Shopee (เช่น https://s.shopee.co.th/... หรือ https://shopee.co.th/product/...)</label>
+            <label class="block text-xs text-slate-400 mb-1">ลิงก์สินค้า Shopee (เติมให้อัตโนมัติเมื่อเลือกสินค้าด้านบน หรือวางลิงก์เองได้)</label>
             <input id="stUrl" type="text" placeholder="วางลิงก์ Shopee ที่นี่..." class="w-full px-3.5 py-2.5 rounded-xl bg-slate-800 border border-slate-700 text-sm" />
           </div>
           <div>
@@ -391,6 +416,7 @@
         document.getElementById(`panel-${t}`).classList.toggle("hidden", t !== tab);
         document.getElementById(`tab-${t}`).classList.toggle("active", t === tab);
       });
+      if (tab === "studio") populateStudioPicker(false);
       if (tab === "ads") loadAdsOverview();
       if (tab === "roi") loadRoi();
       if (tab === "auto") loadAutomation();
@@ -605,23 +631,104 @@
               ${commHtml}
             </div>
           </div>
-          <div class="flex gap-2">
-            <a href="${esc(c.product_link)}" target="_blank" class="flex-1 text-center text-xs py-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-200">ดูใน Shopee</a>
-            <button onclick="sendToStudio(${idx})" class="flex-1 text-xs py-2 rounded-xl bg-orange-600 hover:bg-orange-500 text-white font-semibold">✍️ ปั้นชุดยิง Ads ➡️</button>
+          <div class="flex flex-wrap gap-2">
+            <a href="${esc(c.product_link)}" target="_blank" class="px-3 text-center text-xs py-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-200">ดูใน Shopee</a>
+            <button onclick="sendToStudio(${idx}, false)" class="flex-1 text-xs py-2 rounded-xl bg-orange-600 hover:bg-orange-500 text-white font-semibold">✍️ ปั้นชุดยิง Ads ➡️</button>
+            <button onclick="sendToStudio(${idx}, true)" class="flex-1 text-xs py-2 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white font-semibold">📦 ทำ Reel 9:16 ➡️</button>
           </div>
         </div>
       `;
       }).join("");
     }
 
-    function sendToStudio(idx) {
+    function _applySelectedProduct(c, idxStr = "") {
+      if (!c) return;
+      document.getElementById("stUrl").value = c.product_link || "";
+      document.getElementById("stImg").value = c.image_url || "";
+      document.getElementById("stSubId").value = `fbad-${String(c.item_id || "clip").slice(-4)}`;
+      if (idxStr !== "") {
+        const picker = document.getElementById("stProductPicker");
+        if (picker) picker.value = String(idxStr);
+      }
+      const banner = document.getElementById("stSelectedBanner");
+      if (banner) {
+        banner.classList.remove("hidden");
+        document.getElementById("stSelThumb").src = c.image_url || "";
+        document.getElementById("stSelTitle").textContent = c.title || "สินค้า Shopee";
+        const commTxt = c.commission_thb ? ` • คอม ฿${c.commission_thb}` : "";
+        document.getElementById("stSelMeta").textContent = `฿${Number(c.price_thb || 0).toLocaleString()} • ⭐ ${c.rating || "-"}${commTxt}`;
+      }
+      // Reset previous Reel gallery/storyboard when switching products
+      currentReelAssets = null;
+      currentReelImages = [];
+      currentReelStoryboard = null;
+      const assetsSec = document.getElementById("reelAssetsSection");
+      if (assetsSec) assetsSec.classList.add("hidden");
+    }
+
+    async function populateStudioPicker(forceReload = false) {
+      const picker = document.getElementById("stProductPicker");
+      if (!picker) return;
+      if (!currentHunterItems.length || forceReload) {
+        try {
+          const data = await api("/api/products/rapid?min_price=199&max_price=1500&limit=30&refresh=false");
+          if ((data.items || []).length) currentHunterItems = data.items;
+        } catch (e) {
+          try {
+            const dbData = await api("/api/products/db?min_price=199&max_price=1500&min_comm=20&limit=30");
+            if ((dbData.items || []).length) currentHunterItems = dbData.items;
+          } catch (_) {}
+        }
+      }
+      const currentVal = picker.value;
+      picker.innerHTML = `<option value="">-- เลือกสินค้าจากคลัง/หน้าหาสินค้า (${currentHunterItems.length} รายการ) --</option>` +
+        currentHunterItems.map((c, idx) => {
+          const commTxt = c.commission_thb ? ` | คอม ฿${c.commission_thb}` : "";
+          return `<option value="${idx}">[฿${Number(c.price_thb || 0).toLocaleString()}${commTxt} | ⭐${c.rating || "-"}] ${esc((c.title || "").slice(0, 72))}</option>`;
+        }).join("");
+      if (currentVal !== "" && currentHunterItems[Number(currentVal)]) {
+        picker.value = currentVal;
+      }
+    }
+
+    function pickProductForStudio(idxStr) {
+      if (idxStr === "") return;
+      const c = currentHunterItems[Number(idxStr)];
+      if (!c) return;
+      _applySelectedProduct(c, idxStr);
+      toast("เลือกสินค้าแล้ว! กดสร้างบทความหรือดึง Gallery ทำ Reel ได้เลย ✅");
+    }
+
+    function pickAndFetchReel() {
+      const url = document.getElementById("stUrl").value.trim();
+      if (!url) {
+        const picker = document.getElementById("stProductPicker");
+        if (picker && picker.value !== "") {
+          pickProductForStudio(picker.value);
+        } else {
+          return toast("กรุณาเลือกสินค้าจาก Dropdown ด้านบนก่อน", true);
+        }
+      }
+      fetchReelAssets(false);
+      const box = document.getElementById("reelStudioBox");
+      if (box) box.scrollIntoView({ behavior: "smooth", block: "start" });
+    }
+
+    function sendToStudio(idx, autoReel = false) {
       const c = currentHunterItems[idx];
       if (!c) return;
-      document.getElementById("stUrl").value = c.product_link;
-      document.getElementById("stImg").value = c.image_url || "";
-      document.getElementById("stSubId").value = `fbad-${c.item_id.slice(-4)}`;
       switchTab("studio");
-      toast("ดึงสินค้ามาหน้า Studio แล้ว กดสร้างบทความได้เลย!");
+      populateStudioPicker(false).then(() => {
+        _applySelectedProduct(c, String(idx));
+        if (autoReel) {
+          toast("ดึงสินค้ามาแล้ว กำลังดึง Gallery 7–9 รูป + รีวิวทำ Reel...");
+          fetchReelAssets(false);
+          const box = document.getElementById("reelStudioBox");
+          if (box) box.scrollIntoView({ behavior: "smooth", block: "start" });
+        } else {
+          toast("ดึงสินค้ามาหน้า Studio แล้ว กดสร้างบทความหรือดึงรูปทำ Reel ได้เลย!");
+        }
+      });
     }
 
     async function runAiProductPicks() {
