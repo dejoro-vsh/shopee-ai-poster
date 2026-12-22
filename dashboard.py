@@ -235,7 +235,7 @@ def _parse_breakdown_rows(rows: list, keys: tuple) -> List[dict]:
 def serve_home():
     html_path = os.path.join(TEMPLATES_DIR, "index.html")
     with open(html_path, "r", encoding="utf-8") as f:
-        return HTMLResponse(content=f.read())
+        return HTMLResponse(content=f.read(), headers={"Cache-Control": "no-store, max-age=0"})
 
 
 @app.get("/api/health")
@@ -1462,10 +1462,12 @@ def api_studio_reel_storyboard(request: Request, payload: ReelStoryboardRequest)
             }
         )
 
+    print(f"🎬 Storyboard goal={goal_mode} notes_len={len(user_note)} title={payload.title[:40]!r}", flush=True)
     return {
         "ok": True,
         "goal": goal_mode,
         "use_avatar": payload.use_avatar,
+        "applied_notes": user_note,
         "hook_title": result.get("hook_title") or payload.title[:40],
         "total_duration_sec": int(result.get("total_duration_sec") or 26),
         "pinned_comment": result.get("pinned_comment") or "",

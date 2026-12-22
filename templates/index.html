@@ -1334,6 +1334,7 @@
         <span>🎯 ปกคลิป: <b class="text-white">${esc(currentReelStoryboard.hook_title || "")}</b></span>
         <span>⏱️ รวม <b class="text-amber-300">${esc(currentReelStoryboard.total_duration_sec || 26)} วิ</b></span>
         <span>🧍 อวาตาร์นายรีวิว: <b class="${useAvatar ? "text-emerald-300" : "text-slate-400"}">${useAvatar ? "เปิดใช้งาน (Animation)" : "ปิด (เน้นรูปสินค้าล้วน)"}</b></span>
+        ${currentReelStoryboard.applied_notes ? `<div class="w-full text-emerald-300">📝 แนวทางที่ AI ใช้: <b>${esc(currentReelStoryboard.applied_notes)}</b></div>` : `<div class="w-full text-slate-400">📝 แนวทางเพิ่มเติม: <i>ไม่ได้ระบุ</i></div>`}
         <div class="w-full text-slate-300">📌 คอมเมนต์ปักหมุดแนะนำ: <span class="text-sky-300">${esc(currentReelStoryboard.pinned_comment || "")}</span></div>
       `;
 
