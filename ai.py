@@ -64,18 +64,31 @@ def generate_social_content(products):
     Expects a list of dictionaries containing product details.
     """
     product_summary = []
+    explicit_notes = []
     for p in products:
         sales_info = f" | ยอดขาย: {p.get('sales', 0)} ชิ้น" if 'sales' in p else ""
         rating_info = f" | รีวิว: {p.get('rating', 0.0)} ดาว" if 'rating' in p and p.get('rating') and float(p.get('rating')) > 0 else ""
         desc = p.get('description') or ''
         short_desc = desc[:300] + "..." if len(desc) > 300 else desc # limit length to save tokens
+        user_note = (p.get('user_notes') or '').strip()
+        note_line = f"\nข้อความกำชับเพิ่มเติมจากผู้เขียน (บังคับนำมาใช้): {user_note}" if user_note else ""
+        if user_note:
+            explicit_notes.append(user_note)
         
         product_summary.append(
             f"ID: {p['product_id']} | Name: {p['item_name']} | Price: {p['price']} | Commission: {p['commission']}{sales_info}{rating_info}\n"
-            f"รายละเอียด: {short_desc}\n"
+            f"รายละเอียด: {short_desc}{note_line}\n"
             "---"
         )
     
+    notes_directive = ""
+    if explicit_notes:
+        notes_directive = (
+            "\n    ⚠️ คำสั่งสำคัญจากเจ้าของเพจ (ห้ามมองข้ามเด็ดขาด):\n"
+            f"    \"{' / '.join(explicit_notes)}\"\n"
+            "    - ต้องนำแนวคิด/ธีม/ข้อความสำคัญข้างต้นมาใช้เป็น Hook เปิดเรื่องใน [⚡ กล่องสรุปด่วน], [บทนำ <h2>], และ [caption_facebook] อย่างชัดเจนเป็นธรรมชาติ\n"
+        )
+
     prompt = f"""
     คุณคือนักรีวิวสินค้าและบล็อกเกอร์สาย AI SEO & GEO (Generative Engine Optimization) ที่เขียนภาษาไทยได้เป็นธรรมชาติ น่าเชื่อถือ และดึงดูดผู้อ่าน
     เป้าหมายคือเขียนบทความรีวิวที่ Search Engines และระบบ AI (เช่น Google AI Overviews, Perplexity, ChatGPT Search, Gemini) สามารถจับประเด็น ดึงไปสรุป และใช้อ้างอิงเป็นคำตอบอันดับหนึ่งได้อย่างแม่นยำ
@@ -83,6 +96,7 @@ def generate_social_content(products):
     นี่คือรายการสินค้า {len(products)} ชิ้น ที่ดึงมาจาก Shopee วันนี้ พร้อมข้อมูลยอดขายและรีวิว:
     
     {chr(10).join(product_summary)}
+    {notes_directive}
     
     งานของคุณคือ:
     1. วิเคราะห์และเลือกสินค้ามา 1 ชิ้น ที่น่าสนใจที่สุด (ยอดขายสูง รีวิวดี ค่าคอมคุ้มค่า)

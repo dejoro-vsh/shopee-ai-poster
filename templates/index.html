@@ -1087,7 +1087,10 @@
       const btn = document.getElementById("reelQuickPubBtn");
       if (btn) { btn.disabled = true; btn.textContent = "⏳ กำลังสร้างและเผยแพร่ลงเว็บ..."; }
       try {
-        if (!currentStudioData) {
+        const curUrl = (document.getElementById("stUrl").value || "").trim();
+        const curNotes = (document.getElementById("stNotes").value || "").trim();
+        const needsRegen = !currentStudioData || (currentStudioData._inputUrl !== curUrl) || (currentStudioData._inputNotes !== curNotes);
+        if (needsRegen) {
           const ok = await generateStudio();
           if (!ok) return;
         }
@@ -1102,6 +1105,7 @@
     async function generateStudio() {
       const url = document.getElementById("stUrl").value.trim();
       if (!url) { toast("กรุณาวางลิงก์ Shopee ก่อน", true); return false; }
+      const notesVal = document.getElementById("stNotes").value.trim();
       const btn = document.getElementById("stGenBtn");
       btn.disabled = true; btn.textContent = "⏳ AI กำลังสร้างบทความ + ชุด Copy Ads...";
       try {
@@ -1112,9 +1116,11 @@
             url,
             sub_id: document.getElementById("stSubId").value.trim(),
             image_url: document.getElementById("stImg").value.trim(),
-            notes: document.getElementById("stNotes").value.trim(),
+            notes: notesVal,
           }),
         });
+        data._inputUrl = url;
+        data._inputNotes = notesVal;
         currentStudioData = data;
         currentPublishedReview = null;
         document.getElementById("artTitle").value = data.article.title || "";
@@ -1299,6 +1305,7 @@
             title: currentReelAssets.title || "สินค้าแนะนำ Shopee",
             price: currentReelAssets.price_thb || 0,
             description: currentReelAssets.description || "",
+            notes: (document.getElementById("stNotes").value || "").trim(),
             images: selectedProdImgs.length ? selectedProdImgs : allSelected,
             buyer_photos: selectedBuyerImgs,
             pros_reviews: currentReelAssets.pros_reviews || [],

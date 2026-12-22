@@ -136,6 +136,7 @@ class ReelStoryboardRequest(BaseModel):
     title: str
     price: float = 0.0
     description: str = ""
+    notes: str = ""
     images: List[str] = []
     buyer_photos: List[str] = []
     pros_reviews: List[str] = []
@@ -947,13 +948,15 @@ def api_studio_generate(request: Request, payload: StudioGenerateRequest):
     prod["short_aff_link"] = short_info["short_link"]
     prod["short_source"] = short_info["short_source"]
 
+    user_note = (payload.notes or prod.get("user_notes") or "").strip()
     ad_kit_prompt = f"""
     คุณคือ Copywriter มืออาชีพด้าน Facebook Reels Ads สำหรับ Shopee Affiliate ในไทย
     สร้างชุดข้อความยิงแอด (ต้องปลอดภัยจากนโยบาย Meta: ห้ามเคลมรายได้เกินจริง, ห้ามการันตีรวย) สำหรับสินค้านี้:
     - ชื่อสินค้า: {prod['item_name']}
     - ราคา: {prod['price']} บาท
     - ค่าคอมมิชชัน: {prod['commission']} บาท
-    - จุดเด่นเพิ่มเติม: {prod['description'][:500]}
+    - ข้อความ/มุมมองที่เจ้าของเพจกำชับเป็นพิเศษ (บังคับนำมาใช้เป็นแกนหลักใน Primary Text และ Reels Hook): {user_note or 'ไม่มี (สรุปจากสเปกสินค้า)'}
+    - รายละเอียดสินค้า: {prod['description'][:500]}
     - ลิงก์รีวิว: {ad_dest_url}
     - ลิงก์ Shopee แบบสั้น: {prod['short_aff_link']}
 
@@ -1384,6 +1387,13 @@ def api_studio_reel_storyboard(request: Request, payload: ReelStoryboardRequest)
     pros_txt = "\n".join(payload.pros_reviews[:5]) or "ไม่มีข้อมูลรีวิว 4-5 ดาวเพิ่มเติม (ให้ดึงจากสเปกสินค้า)"
     cons_txt = "\n".join(payload.cons_reviews[:4]) or "ไม่มีรีวิว 1-3 ดาว (ให้ดึงข้อควรระวังหรือข้อสังเกตเชิงเหตุผลจากสเปก เช่น ขนาด/การดูแล/ความคุ้มค่าเทียบงบ)"
 
+    user_note = (payload.notes or "").strip()
+    notes_prompt_block = (
+        f"\n    ⚠️ ข้อความ/ธีมที่เจ้าของเพจกำชับเป็นพิเศษ (บังคับใช้เป็นแกนหลักใน Scene 1 Hook, Sticky Note และบทพากย์อย่างชัดเจน):\n    \"{user_note}\"\n"
+        if user_note
+        else ""
+    )
+
     prompt = f"""
     คุณคือผู้กำกับคลิป Motion Graphic Reel แนวตั้ง 9:16 (24-28 วินาที) สำหรับเพจ 'นายรีวิว' (ไม่มีของจริงถ่าย ใช้รูปสินค้า + Sticky Note + Floating Text + Animation แทน)
     {goal_desc}
@@ -1393,6 +1403,7 @@ def api_studio_reel_storyboard(request: Request, payload: ReelStoryboardRequest)
     - ชื่อสินค้า: {payload.title}
     - ราคา: {payload.price} บาท
     - รายละเอียด: {payload.description[:700]}
+    {notes_prompt_block}
 
     ภาพที่มีให้เลือกใช้ (ต้องเลือก image_url จากรายการนี้เท่านั้น):
     {img_menu}

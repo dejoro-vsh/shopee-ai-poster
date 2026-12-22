@@ -87,8 +87,7 @@ def fetch_or_build_product(url: str, sub_id: str, image_override: str = "", note
     rating = float(db_row[4]) if (db_row and db_row[4] is not None) else 4.8
     image_url = image_override or (db_row[5] if db_row else None) or details.get("image_url") or ""
     desc = (db_row[6] if db_row else None) or details.get("description") or ""
-    if notes:
-        desc = f"{notes}\n{desc}".strip()
+    clean_notes = (notes or "").strip()
 
     return {
         "product_id": str(item_id),
@@ -100,6 +99,7 @@ def fetch_or_build_product(url: str, sub_id: str, image_override: str = "", note
         "image_url": image_url,
         "aff_link": aff_link,
         "description": desc,
+        "user_notes": clean_notes,
         "category_name": (db_row[7] if db_row else None) or "",
     }
 
