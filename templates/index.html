@@ -85,6 +85,7 @@
             <button onclick="rebuildLocalCatalog()" id="rebuildLocalBtn" class="hidden text-xs px-3 py-1.5 rounded-lg bg-purple-600 hover:bg-purple-500 text-white font-medium">🔄 อัปเดตจากโฟลเดอร์ feed/</button>
             <button onclick="loadHunter(true)" id="refreshRapidBtn" class="hidden text-xs px-3 py-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-500 text-white font-medium">🔄 ดึงสด Shopee (2 calls)</button>
             <button onclick="enrichWithRapid()" id="enrichRapidBtn" class="hidden text-xs px-3 py-1.5 rounded-lg bg-amber-600 hover:bg-amber-500 text-white font-semibold">💰 เช็กค่าคอม + ขาย/เดือน (1 call/20 ตัว)</button>
+            <button onclick="enrichWithMate20()" id="enrichMate20Btn" class="text-xs px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white font-semibold" title="เปิดแอป Shopee บน Mate 20 ดึงค่าคอมไทยจริงทีละตัว (~6 วิ/ตัว)">📱 เช็กค่าคอมจริง (Mate 20)</button>
             <button onclick="enrichWithCookie()" id="enrichCookieBtn" class="hidden text-xs px-3 py-1.5 rounded-lg bg-sky-600 hover:bg-sky-500 text-white font-semibold">🎯 เช็กค่าคอมจริง (Cookie)</button>
             <button onclick="openCookieModal()" id="cookieSetBtn" class="hidden text-xs px-2.5 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 border border-slate-700 text-slate-300">🍪 ตั้ง Cookie</button>
             <button onclick="runAiProductPicks()" class="text-xs px-3.5 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white font-semibold">🤖 AI คัด Top 5</button>
@@ -687,6 +688,29 @@
       toast("บันทึก Cookie สำเร็จ! กดปุ่ม 🎯 เช็กค่าคอมจริง ได้เลย ✅");
     }
 
+    async function enrichWithMate20() {
+      const pending = currentHunterItems.filter(c => c.comm_source !== "mate20_shopee_exact").slice(0, 10);
+      const targets = pending.length ? pending : currentHunterItems.slice(0, 10);
+      if (!targets.length) return toast("ไม่มีรายการให้เช็ก", true);
+      const btn = document.getElementById("enrichMate20Btn");
+      btn.disabled = true; btn.textContent = `📱 Mate 20 กำลังเช็ก (${targets.length} ตัว)...`;
+      toast(`📱 กำลังให้ Mate 20 เปิดแอป Shopee เช็ก ${targets.length} รายการ (ราว ${targets.length * 6} วิ)...`);
+      try {
+        const res = await api("/api/products/enrich-mate20", {
+          method: "POST",
+          headers: {"Content-Type":"application/json"},
+          body: JSON.stringify({ items: targets }),
+        });
+        _applyEnrichedToCards(res.items || []);
+        const errCount = (res.errors || []).length;
+        toast(`Mate 20 ดึงค่าคอมไทยจริงสำเร็จ ${res.count} รายการ` + (errCount ? ` (ข้าม ${errCount})` : " ✅"));
+      } catch (e) {
+        toast(e.message, true);
+      } finally {
+        btn.disabled = false; btn.textContent = "📱 เช็กค่าคอมจริง (Mate 20)";
+      }
+    }
+
     async function enrichWithCookie() {
       const targets = currentHunterItems.slice(0, 15);
       if (!targets.length) return toast("ไม่มีรายการให้เช็ก", true);
@@ -715,10 +739,12 @@
         return;
       }
       box.innerHTML = items.map((c, idx) => {
-        let commHtml = `<div class="text-[11px] text-amber-400 mt-1">⚠️ ยังไม่เช็กค่าคอม (กดปุ่ม 💰/🎯 ด้านบน)</div>`;
-        if (c.commission_thb) {
+        let commHtml = `<div class="text-[11px] text-amber-400 mt-1">⚠️ ยังไม่เช็กค่าคอม (กดปุ่ม 📱 Mate 20 ด้านบน)</div>`;
+        if (c.commission_thb !== null && c.commission_thb !== undefined) {
           const isEst = c.comm_source === "rapidapi_est";
-          commHtml = `<div class="text-xs font-semibold ${isEst ? "text-amber-300" : "text-emerald-400"} mt-1">💰 ${isEst ? "~" : ""}คอม ฿${c.commission_thb} (${c.commission_rate_pct || 0}%${isEst ? " Est." : " จริง"})</div>`;
+          const tag = c.comm_source === "mate20_shopee_exact" ? " จริง · Mate 20" : (isEst ? " Est." : " จริง");
+          const colorCls = isEst ? "text-amber-300" : "text-emerald-400";
+          commHtml = `<div class="text-xs font-semibold ${colorCls} mt-1">${isEst ? "💰 ~" : "✅ "}คอม ฿${c.commission_thb} (${c.commission_rate_pct || 0}%${tag})</div>`;
         }
         let risingBadges = "";
         if (c.age_days != null || c.velocity_pct != null || (hunterMode === "rising" && (c.rising_reasons || []).length)) {

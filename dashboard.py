@@ -895,6 +895,24 @@ def api_products_enrich_cookie(request: Request, payload: EnrichItemsRequest):
     return {"ok": True, "count": len(enriched), "items": enriched}
 
 
+@app.post("/api/products/enrich-mate20")
+def api_products_enrich_mate20(request: Request, payload: EnrichItemsRequest):
+    _require_auth(request)
+    if not payload.items:
+        raise HTTPException(status_code=400, detail="ไม่มีรายการสินค้าให้ Mate 20 ตรวจสอบ")
+    from mate20_checker import check_items_batch
+
+    try:
+        res = check_items_batch(payload.items, max_items=10)
+    except Exception as e:
+        raise HTTPException(status_code=503, detail=str(e))
+
+    enriched = res.get("items") or []
+    if enriched:
+        upsert_commission_cache(enriched)
+    return res
+
+
 @app.post("/api/products/ai-picks")
 def api_products_ai_picks(request: Request, payload: AiPickRequest):
     _require_auth(request)
