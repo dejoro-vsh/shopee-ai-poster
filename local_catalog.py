@@ -443,6 +443,17 @@ def rebuild_local_catalog(force: bool = True, min_price: float = 50.0, min_sold:
     return {"ok": True, **summary}
 
 
+def _extract_search_item_id(raw_q: str) -> str:
+    """Extract numeric Shopee item_id from bare digits or product URLs."""
+    s = (raw_q or "").strip()
+    if not s:
+        return ""
+    if s.isdigit() and len(s) >= 6:
+        return s
+    m = re.search(r"/product/\d+/(\d+)", s) or re.search(r"-i\.\d+\.(\d+)", s)
+    return m.group(1) if m else ""
+
+
 def query_local_catalog(
     q: str = "",
     category: str = "",
@@ -469,18 +480,27 @@ def query_local_catalog(
     total_items = conn.execute("SELECT COUNT(*) FROM products").fetchone()[0]
     meta_rows = {r["key"]: r["value"] for r in conn.execute("SELECT key, value FROM feed_meta").fetchall()}
 
-    where = ["price >= ? AND price <= ?", "sold >= ?", "rating >= ?"]
-    params: list = [min_price, max_price, min_sold, min_rating]
+    q_clean = (q or "").strip()
+    exact_item_id = _extract_search_item_id(q_clean)
 
-    if q.strip():
-        where.append("title LIKE ?")
-        params.append(f"%{q.strip()}%")
-    if category.strip():
-        where.append("category LIKE ?")
-        params.append(f"%{category.strip()}%")
-    if min_comm > 0:
-        where.append("commission_thb >= ?")
-        params.append(min_comm)
+    if exact_item_id:
+        # Direct Item ID or URL lookup bypasses price/sold/rating caps so any recommended ID resolves immediately.
+        where = ["(item_id = ? OR item_id LIKE ?)"]
+        params: list = [exact_item_id, f"%{exact_item_id}%"]
+    else:
+        where = ["price >= ? AND price <= ?", "sold >= ?", "rating >= ?"]
+        params = [min_price, max_price, min_sold, min_rating]
+
+        if q_clean:
+            like_q = f"%{q_clean}%"
+            where.append("(title LIKE ? OR shop_name LIKE ? OR item_id LIKE ?)")
+            params.extend([like_q, like_q, like_q])
+        if category.strip():
+            where.append("category LIKE ?")
+            params.append(f"%{category.strip()}%")
+        if min_comm > 0:
+            where.append("commission_thb >= ?")
+            params.append(min_comm)
 
     order_sql = "commission_thb DESC NULLS LAST, sold DESC" if sort_by == "commission" else "sold DESC, rating DESC"
     # SQLite < 3.30 compatibility (Python 3.9 on macOS Monterey/Ventura may bundle older SQLite)

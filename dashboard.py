@@ -45,6 +45,7 @@ from find_ad_winners import (
 )
 from local_catalog import (
     LOCAL_DB_PATH,
+    _extract_search_item_id,
     get_index_status,
     list_feed_csvs,
     query_local_catalog,
@@ -293,16 +294,36 @@ def api_products_db(
     _require_auth(request)
     _, db_rows = load_db_products_map()
     kw = q.strip().lower()
-    filtered_rows = [r for r in db_rows if not kw or kw in (r.get("title") or "").lower()]
-    winners = find_db_winners(
-        filtered_rows,
-        min_price=min_price,
-        max_price=max_price,
-        min_rating=min_rating,
-        min_comm=min_comm,
-        min_rate=min_rate,
-        limit=limit,
-    )
+    exact_id = _extract_search_item_id(q)
+    if exact_id:
+        filtered_rows = [r for r in db_rows if exact_id in str(r.get("item_id") or "")]
+        winners = find_db_winners(
+            filtered_rows,
+            min_price=0.0,
+            max_price=999999.0,
+            min_rating=0.0,
+            min_comm=0.0,
+            min_rate=0.0,
+            limit=limit,
+        )
+    else:
+        filtered_rows = [
+            r
+            for r in db_rows
+            if not kw
+            or kw in (r.get("title") or "").lower()
+            or kw in (r.get("shop_name") or "").lower()
+            or kw in str(r.get("item_id") or "").lower()
+        ]
+        winners = find_db_winners(
+            filtered_rows,
+            min_price=min_price,
+            max_price=max_price,
+            min_rating=min_rating,
+            min_comm=min_comm,
+            min_rate=min_rate,
+            limit=limit,
+        )
     _attach_reviewed_status(winners)
     return {"total_in_db": len(db_rows), "count": len(winners), "items": winners}
 
@@ -581,10 +602,17 @@ def api_products_rising_stars(
             try:
                 sconn = sqlite3.connect(LOCAL_DB_PATH, timeout=10)
                 sconn.row_factory = sqlite3.Row
-                kw_sql = " AND LOWER(title) LIKE ? " if q.strip() else ""
-                sql_params: list = [min_price, max_price, min_rating]
-                if q.strip():
-                    sql_params.append(f"%{q.strip().lower()}%")
+                exact_id = _extract_search_item_id(q)
+                if exact_id:
+                    kw_sql = " AND item_id LIKE ? "
+                    sql_params = [min_price, max_price, min_rating, f"%{exact_id}%"]
+                elif q.strip():
+                    kw_sql = " AND (LOWER(title) LIKE ? OR LOWER(shop_name) LIKE ? OR item_id LIKE ?) "
+                    ql = f"%{q.strip().lower()}%"
+                    sql_params = [min_price, max_price, min_rating, ql, ql, f"%{q.strip()}%"]
+                else:
+                    kw_sql = ""
+                    sql_params = [min_price, max_price, min_rating]
                 rows = sconn.execute(
                     f"""
                     SELECT item_id, shop_id, title, price, sold, monthly_sold, rating, reviews,
@@ -627,8 +655,17 @@ def api_products_rising_stars(
 
         _merge_local_comm_cache(normalized)
         kw_filter = q.strip().lower()
-        if kw_filter:
-            normalized = [c for c in normalized if kw_filter in (c.get("title") or "").lower()]
+        exact_filter = _extract_search_item_id(q)
+        if exact_filter:
+            normalized = [c for c in normalized if exact_filter in str(c.get("item_id") or "")]
+        elif kw_filter:
+            normalized = [
+                c
+                for c in normalized
+                if kw_filter in (c.get("title") or "").lower()
+                or kw_filter in (c.get("shop_name") or "").lower()
+                or kw_filter in str(c.get("item_id") or "").lower()
+            ]
 
         winners = filter_rising_stars(
             normalized,

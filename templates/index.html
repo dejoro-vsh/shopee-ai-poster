@@ -101,7 +101,7 @@
 
         <!-- Filters -->
         <div class="grid grid-cols-2 md:grid-cols-7 gap-2.5 pt-1">
-          <input id="fKeyword" type="text" placeholder="ค้นหาชื่อสินค้า..." class="col-span-2 md:col-span-2 px-3 py-2 rounded-xl bg-slate-800 border border-slate-700 text-sm" />
+          <input id="fKeyword" type="text" placeholder="ค้นหาชื่อสินค้า, ร้าน หรือ Item ID..." onkeydown="if(event.key==='Enter') loadHunter(false)" class="col-span-2 md:col-span-2 px-3 py-2 rounded-xl bg-slate-800 border border-slate-700 text-sm" />
           <select id="fCategory" class="hidden px-3 py-2 rounded-xl bg-slate-800 border border-slate-700 text-sm"><option value="">ทุกหมวดหมู่</option></select>
           <input id="fMinPrice" type="number" value="199" placeholder="ราคาขั้นต่ำ" class="px-3 py-2 rounded-xl bg-slate-800 border border-slate-700 text-sm" title="ราคาขั้นต่ำ (บาท)" />
           <input id="fMaxPrice" type="number" value="1500" placeholder="ราคาสูงสุด" class="px-3 py-2 rounded-xl bg-slate-800 border border-slate-700 text-sm" title="ราคาสูงสุด (บาท)" />
