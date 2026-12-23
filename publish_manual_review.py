@@ -1,6 +1,7 @@
 import argparse
 import os
 import re
+import sqlite3
 import sys
 import requests
 from dotenv import load_dotenv
@@ -14,7 +15,31 @@ from custom_link_generator import (
     lookup_product_details,
 )
 from db import get_db_connection, init_db, mark_as_posted
+from local_catalog import LOCAL_DB_PATH
 from publisher import BlogPublisher
+
+
+def _lookup_local_catalog_row(item_id: str) -> dict:
+    """Read product title, price, commission, sales, rating, shop, image from Mac SQLite catalog."""
+    if not item_id or not os.path.exists(LOCAL_DB_PATH):
+        return {}
+    try:
+        conn = sqlite3.connect(LOCAL_DB_PATH, timeout=10)
+        conn.row_factory = sqlite3.Row
+        row = conn.execute(
+            """
+            SELECT item_id, shop_id, title, price, original_price, sold, monthly_sold,
+                   rating, category, shop_name, image_url, commission_thb, commission_rate_pct
+            FROM products
+            WHERE item_id = ?
+            LIMIT 1
+            """,
+            (str(item_id),),
+        ).fetchone()
+        conn.close()
+        return dict(row) if row else {}
+    except Exception:
+        return {}
 
 
 def resolve_shopee_url(url: str) -> str:
@@ -80,13 +105,45 @@ def fetch_or_build_product(url: str, sub_id: str, image_override: str = "", note
     finally:
         conn.close()
 
-    title = (db_row[0] if db_row else None) or details.get("title") or f"สินค้า Shopee #{item_id}"
-    price = float(db_row[1]) if (db_row and db_row[1] is not None) else float(details.get("price") or 0)
-    commission = float(db_row[2]) if (db_row and db_row[2] is not None) else 0.0
-    sales = (db_row[3] if db_row else None) or details.get("sales") or 0
-    rating = float(db_row[4]) if (db_row and db_row[4] is not None) else 4.8
-    image_url = image_override or (db_row[5] if db_row else None) or details.get("image_url") or ""
-    desc = (db_row[6] if db_row else None) or details.get("description") or ""
+    local_row = _lookup_local_catalog_row(str(item_id))
+
+    db_title = (db_row[0] if db_row else None) or ""
+    if db_title.startswith("สินค้า Shopee #"):
+        db_title = ""
+    title = db_title or local_row.get("title") or details.get("title") or f"สินค้า Shopee #{item_id}"
+
+    price = (
+        float(db_row[1]) if (db_row and db_row[1] is not None and float(db_row[1]) > 0)
+        else float(local_row.get("price") or details.get("price") or 0)
+    )
+    commission = (
+        float(local_row["commission_thb"]) if local_row.get("commission_thb") is not None
+        else (float(db_row[2]) if (db_row and db_row[2] is not None) else 0.0)
+    )
+    sales = (db_row[3] if db_row else None) or local_row.get("sold") or details.get("sales") or 0
+    rating = (
+        float(db_row[4]) if (db_row and db_row[4] is not None and float(db_row[4]) > 0)
+        else float(local_row.get("rating") or 4.8)
+    )
+    image_url = (
+        image_override
+        or (db_row[5] if db_row else None)
+        or local_row.get("image_url")
+        or details.get("image_url")
+        or ""
+    )
+    shop_name = (db_row[7] if db_row else None) or local_row.get("shop_name") or ""
+    raw_desc = (db_row[6] if db_row else None) or details.get("description") or ""
+    spec_parts = [f"ชื่อรุ่น/สินค้าเต็ม: {title}"]
+    if shop_name:
+        spec_parts.append(f"ร้านค้า: {shop_name}")
+    if local_row.get("category"):
+        spec_parts.append(f"หมวดหมู่ Shopee: {local_row['category']}")
+    if sales:
+        spec_parts.append(f"ยอดขายสะสม: {sales} ชิ้น | คะแนนรีวิว: {rating}")
+    if raw_desc:
+        spec_parts.append(raw_desc)
+    desc = "\n".join(spec_parts)
     clean_notes = (notes or "").strip()
 
     return {
@@ -100,7 +157,7 @@ def fetch_or_build_product(url: str, sub_id: str, image_override: str = "", note
         "aff_link": aff_link,
         "description": desc,
         "user_notes": clean_notes,
-        "category_name": (db_row[7] if db_row else None) or "",
+        "category_name": local_row.get("category") or shop_name or "",
     }
 
 
