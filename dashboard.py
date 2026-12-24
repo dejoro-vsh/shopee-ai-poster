@@ -941,7 +941,7 @@ def api_studio_generate(request: Request, payload: StudioGenerateRequest):
     ext_item, ext_shop = parse_shop_item(prod.get("product_link") or prod.get("aff_link") or "")
     short_info = _resolve_best_short_aff_link(
         item_id=str(prod.get("product_id") or ext_item or ""),
-        shop_id=str(ext_shop or ""),
+        shop_id=str(prod.get("shop_id") or ext_shop or ""),
         target_url=prod.get("product_link") or prod.get("aff_link") or "",
         sub_id=payload.sub_id.strip() or "fbad-manual",
     )

@@ -148,12 +148,14 @@ def fetch_or_build_product(url: str, sub_id: str, image_override: str = "", note
 
     return {
         "product_id": str(item_id),
+        "shop_id": str(shop_id),
         "item_name": title,
         "price": price,
         "commission": commission,
         "sales": sales,
         "rating": rating,
         "image_url": image_url,
+        "product_link": f"https://shopee.co.th/product/{shop_id}/{item_id}",
         "aff_link": aff_link,
         "description": desc,
         "user_notes": clean_notes,
