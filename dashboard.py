@@ -27,9 +27,12 @@ from db import (
     add_roi_entry,
     delete_roi_entry,
     get_db_connection,
+    get_product_by_item_id,
+    get_recent_posted,
     get_tracked_ads,
     init_db,
     list_roi_entries,
+    lookup_review_status,
     mark_as_posted,
 )
 from find_ad_winners import (
@@ -334,52 +337,10 @@ _rebuild_lock = threading.Lock()
 
 def _lookup_review_status_map(item_ids: List[str]) -> Dict[str, dict]:
     """Check posted_history and blog_posts to flag products already reviewed on review.bizxthai.com."""
-    clean_ids = [str(x).strip() for x in item_ids if x and str(x).strip()]
-    result: Dict[str, dict] = {}
-    if not clean_ids:
-        return result
     try:
-        conn = get_db_connection()
-        try:
-            with conn.cursor() as cur:
-                cur.execute(
-                    "SELECT product_id, posted_at FROM posted_history WHERE product_id = ANY(%s)",
-                    (clean_ids,),
-                )
-                for pid, posted_at in cur.fetchall():
-                    key = str(pid).strip()
-                    result[key] = {
-                        "is_reviewed": True,
-                        "reviewed_at": posted_at.isoformat() if posted_at else "",
-                        "review_url": "",
-                        "review_title": "",
-                    }
-
-                cur.execute(
-                    """
-                    SELECT slug, title, affiliate_link, created_at
-                    FROM blog_posts
-                    WHERE type = 'single' AND slug IS NOT NULL AND slug != ''
-                    ORDER BY created_at DESC NULLS LAST
-                    LIMIT 400
-                    """
-                )
-                blog_rows = cur.fetchall()
-                for iid in clean_ids:
-                    for slug, btitle, baff, bcreated in blog_rows:
-                        if baff and iid in str(baff):
-                            entry = result.setdefault(iid, {"is_reviewed": True, "reviewed_at": ""})
-                            entry["is_reviewed"] = True
-                            entry["review_url"] = f"https://review.bizxthai.com/review/{slug}"
-                            entry["review_title"] = btitle or ""
-                            if not entry.get("reviewed_at") and bcreated:
-                                entry["reviewed_at"] = bcreated.isoformat()
-                            break
-        finally:
-            conn.close()
+        return lookup_review_status(item_ids)
     except Exception:
-        pass
-    return result
+        return {}
 
 
 def _attach_reviewed_status(items: List[dict]) -> None:
@@ -1069,20 +1030,11 @@ def _resolve_best_short_aff_link(
     db_short = ""
     if item_id:
         try:
-            conn = get_db_connection()
-            try:
-                with conn.cursor() as cur:
-                    cur.execute(
-                        "SELECT affiliate_link FROM shopee_products WHERE item_id = %s LIMIT 1",
-                        (str(item_id),),
-                    )
-                    row = cur.fetchone()
-                    if row and row[0]:
-                        cand = str(row[0]).strip()
-                        if cand.startswith("https://s.shopee.co.th/") and "an_redir" not in cand:
-                            db_short = cand
-            finally:
-                conn.close()
+            prod = get_product_by_item_id(str(item_id))
+            if prod and prod.get("affiliate_link"):
+                cand = str(prod["affiliate_link"]).strip()
+                if cand.startswith("https://s.shopee.co.th/") and "an_redir" not in cand:
+                    db_short = cand
         except Exception:
             pass
 
@@ -1202,23 +1154,14 @@ def api_studio_reel_assets(request: Request, payload: ReelAssetsRequest):
 
     if item_id:
         try:
-            conn = get_db_connection()
-            try:
-                with conn.cursor() as cur:
-                    cur.execute(
-                        "SELECT title, price, image_url, description, shop_name FROM shopee_products WHERE item_id = %s LIMIT 1",
-                        (str(item_id),),
-                    )
-                    row = cur.fetchone()
-                    if row:
-                        title = row[0] or ""
-                        price = float(row[1] or 0)
-                        if row[2]:
-                            db_images.append(row[2])
-                        description = row[3] or ""
-                        shop_name = row[4] or ""
-            finally:
-                conn.close()
+            prod = get_product_by_item_id(str(item_id))
+            if prod:
+                title = prod.get("title") or ""
+                price = float(prod.get("price") or 0)
+                if prod.get("image_url"):
+                    db_images.append(prod["image_url"])
+                description = prod.get("description") or ""
+                shop_name = prod.get("shop_name") or ""
         except Exception:
             pass
 
@@ -1878,27 +1821,7 @@ def api_automation_status(request: Request):
 
     recent_posts = []
     try:
-        conn = get_db_connection()
-        with conn.cursor() as cur:
-            cur.execute(
-                """
-                SELECT COALESCE(sp.title, ph.product_id), COALESCE(sp.price, 0), COALESCE(sp.commission, 0), ph.posted_at
-                FROM posted_history ph
-                LEFT JOIN shopee_products sp ON sp.item_id = ph.product_id
-                ORDER BY ph.posted_at DESC
-                LIMIT 10
-                """
-            )
-            for row in cur.fetchall():
-                recent_posts.append(
-                    {
-                        "title": row[0],
-                        "price": float(row[1] or 0),
-                        "commission": float(row[2] or 0),
-                        "posted_at": str(row[3] or ""),
-                    }
-                )
-        conn.close()
+        recent_posts = get_recent_posted(limit=10)
     except Exception:
         pass
 

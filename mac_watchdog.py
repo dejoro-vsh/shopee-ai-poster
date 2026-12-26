@@ -156,6 +156,19 @@ def main() -> None:
         )
     )
 
+    blog_port = int(os.getenv("BLOG_API_PORT") or 8081)
+    blog_plist = os.path.join(agents_dir, "com.mac.shopee-blog-api.plist")
+    if os.path.exists(blog_plist):
+        results.append(
+            verify_service(
+                name=f"BizXThai Blog API (:{blog_port})",
+                label="com.mac.shopee-blog-api",
+                plist_path=blog_plist,
+                check_fn=lambda: check_http_health(f"http://127.0.0.1:{blog_port}/health"),
+                state=state,
+            )
+        )
+
     bridge_plist = os.path.join(agents_dir, "com.mac.shopee-mobile-bridge.plist")
     if os.path.exists(bridge_plist):
         results.append(

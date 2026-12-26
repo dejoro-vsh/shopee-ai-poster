@@ -80,30 +80,21 @@ def verify_affiliate_link(aff_url):
         return False, str(e)
 
 def lookup_product_details(item_id, shop_id=None):
-    """ค้นหาข้อมูลสินค้า (ชื่อ, รูป, ราคา, ยอดขาย) จาก Database หรือไฟล์ Datafeed 4GB"""
-    # 1. เช็คใน Neon Database ก่อน
+    """ค้นหาข้อมูลสินค้า (ชื่อ, รูป, ราคา, ยอดขาย) จาก SQLite Database หรือไฟล์ Datafeed 4GB"""
+    # 1. เช็คใน SQLite (local_app.db / local_catalog.db) ก่อน
     try:
-        from db import get_db_connection
-        conn = get_db_connection()
-        with conn.cursor() as cur:
-            cur.execute("""
-                SELECT title, price, image_url, description, sales, shop_name 
-                FROM shopee_products 
-                WHERE item_id = %s
-            """, (str(item_id),))
-            row = cur.fetchone()
-            if row and row[0]:
-                conn.close()
-                print("⚡ พบข้อมูลสินค้าในฐานข้อมูล Neon PostgreSQL!")
-                return {
-                    "title": row[0],
-                    "price": float(row[1]) if row[1] else 0.0,
-                    "image_url": row[2],
-                    "description": row[3] or "",
-                    "sales": str(row[4] or "100+"),
-                    "shop_name": row[5] or "Shopee Shop"
-                }
-        conn.close()
+        from db import get_product_by_item_id
+        prod = get_product_by_item_id(str(item_id))
+        if prod and prod.get("title"):
+            print("⚡ พบข้อมูลสินค้าในฐานข้อมูล Local SQLite!")
+            return {
+                "title": prod["title"],
+                "price": float(prod.get("price") or 0.0),
+                "image_url": prod.get("image_url") or "",
+                "description": prod.get("description") or "",
+                "sales": str(prod.get("sales") or "100+"),
+                "shop_name": prod.get("shop_name") or "Shopee Shop",
+            }
     except Exception:
         pass
 
@@ -162,25 +153,17 @@ def lookup_product_details(item_id, shop_id=None):
     }
 
 def save_to_database(product_data):
-    """ส่งข้อมูลสินค้าเข้าสู่ Vercel API / Neon DB"""
+    """บันทึกข้อมูลสินค้าลง Local SQLite (local_app.db)"""
     try:
-        res = requests.post(
-            API_URL, 
-            json=[product_data], 
-            headers={"Content-Type": "application/json"},
-            timeout=20
-        )
-        if res.status_code in [200, 201]:
-            print("✅ บันทึกสินค้าลง Database เรียบร้อยแล้ว!")
-            print(f"   ↳ ชื่อสินค้า: {product_data.get('title')}")
-            print(f"   ↳ ลิงก์ Affiliate: {product_data.get('affiliate_link')}")
-            print(f"   ↳ รูปภาพ: {'มีรูป ✅' if product_data.get('image_url') else 'ไม่มีรูป ❌'}")
-            return True
-        else:
-            print(f"❌ บันทึก Database ไม่สำเร็จ: {res.status_code} {res.text}")
-            return False
+        from db import upsert_shopee_product
+        upsert_shopee_product(product_data)
+        print("✅ บันทึกสินค้าลง Local SQLite Database เรียบร้อยแล้ว!")
+        print(f"   ↳ ชื่อสินค้า: {product_data.get('title')}")
+        print(f"   ↳ ลิงก์ Affiliate: {product_data.get('affiliate_link')}")
+        print(f"   ↳ รูปภาพ: {'มีรูป ✅' if product_data.get('image_url') else 'ไม่มีรูป ❌'}")
+        return True
     except Exception as e:
-        print(f"❌ Network Error เมื่อเชื่อมต่อ Database: {e}")
+        print(f"❌ บันทึก Local SQLite ไม่สำเร็จ: {e}")
         return False
 
 def main():

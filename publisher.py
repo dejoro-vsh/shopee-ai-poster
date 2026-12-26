@@ -1,10 +1,12 @@
-import requests
+import os
+from db import save_blog_post
 
-VERCEL_API_URL = "https://shopee-scraper-vercel.vercel.app/api/blog"
+SITE_REVIEW_BASE = os.getenv("SITE_REVIEW_BASE", "https://review.bizxthai.com").rstrip("/")
+
 
 class BlogPublisher:
     def __init__(self):
-        self.api_url = VERCEL_API_URL
+        self.site_base = SITE_REVIEW_BASE
 
     def publish_single_post(self, slug, category, title, content, excerpt, image_url, affiliate_link):
         payload = {
@@ -15,43 +17,47 @@ class BlogPublisher:
             "excerpt": excerpt,
             "image_url": image_url,
             "affiliate_link": affiliate_link,
-            "type": "single"
+            "type": "single",
         }
-        
+
         print("DEBUG PAYLOAD:")
         print(payload)
-        
+
         try:
-            response = requests.post(self.api_url, json=payload, timeout=30)
-            if response.status_code == 201:
-                data = response.json()
-                return data.get("url")
-            else:
-                print(f"❌ Failed to publish blog. Status code: {response.status_code}")
-                print(response.text)
-                return None
+            saved = save_blog_post(
+                slug=slug,
+                category=category,
+                title=title,
+                content=content,
+                excerpt=excerpt,
+                image_url=image_url,
+                affiliate_link=affiliate_link,
+                post_type="single",
+            )
+            final_slug = saved.get("slug") or slug
+            return f"{self.site_base}/review/{final_slug}"
         except Exception as e:
-            print(f"❌ Error publishing blog: {e}")
+            print(f"❌ Error publishing blog to SQLite: {e}")
             return None
 
     def publish_trend_post(self, title, content, excerpt):
-        payload = {
-            "title": title,
-            "content": content,
-            "excerpt": excerpt,
-            "image_url": "https://images.unsplash.com/photo-1556742049-0cfed4f6a45d?ixlib=rb-1.2.1&auto=format&fit=crop&w=800&q=80",
-            "affiliate_link": "",
-            "type": "trend"
-        }
-        
+        default_img = (
+            "https://images.unsplash.com/photo-1556742049-0cfed4f6a45d"
+            "?ixlib=rb-1.2.1&auto=format&fit=crop&w=800&q=80"
+        )
         try:
-            response = requests.post(self.api_url, json=payload, timeout=30)
-            if response.status_code == 201:
-                data = response.json()
-                return data.get("url")
-            else:
-                print(f"❌ Failed to publish trend blog. Status code: {response.status_code}")
-                return None
+            saved = save_blog_post(
+                slug="",
+                category="เทรนด์ & สรุปข่าว",
+                title=title,
+                content=content,
+                excerpt=excerpt,
+                image_url=default_img,
+                affiliate_link="",
+                post_type="trend",
+            )
+            final_slug = saved.get("slug")
+            return f"{self.site_base}/review/{final_slug}"
         except Exception as e:
-            print(f"❌ Error publishing trend blog: {e}")
+            print(f"❌ Error publishing trend blog to SQLite: {e}")
             return None

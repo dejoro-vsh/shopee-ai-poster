@@ -11,7 +11,7 @@ from dotenv import load_dotenv
 load_dotenv()
 
 from ai import call_gemini_with_retry
-from db import get_db_connection
+from db import load_all_products
 
 
 DEFAULT_HOST = "best-shopee-scraper-free-1000-calls.p.rapidapi.com"
@@ -134,25 +134,8 @@ class RapidShopeeClient:
 
 
 def load_db_products_map() -> Tuple[Dict[str, dict], List[dict]]:
-    """Load shopee_products from Neon DB as (item_id -> row map, full rows)."""
-    conn = get_db_connection()
-    rows = []
-    try:
-        with conn.cursor() as cur:
-            cur.execute(
-                """
-                SELECT item_id, title, price, commission_rate, commission, sales,
-                       rating, shop_name, product_link, affiliate_link, image_url, created_at
-                FROM shopee_products
-                WHERE item_id IS NOT NULL
-                ORDER BY created_at DESC NULLS LAST
-                """
-            )
-            cols = [d[0] for d in cur.description]
-            for tup in cur.fetchall():
-                rows.append(dict(zip(cols, tup)))
-    finally:
-        conn.close()
+    """Load shopee_products from local SQLite as (item_id -> row map, full rows)."""
+    rows = load_all_products(limit=500)
 
     by_id: Dict[str, dict] = {}
     for row in rows:

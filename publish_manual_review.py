@@ -14,7 +14,7 @@ from custom_link_generator import (
     generate_affiliate_link,
     lookup_product_details,
 )
-from db import get_db_connection, init_db, mark_as_posted
+from db import get_product_by_item_id, init_db, mark_as_posted, upsert_shopee_product
 from local_catalog import LOCAL_DB_PATH
 from publisher import BlogPublisher
 
@@ -82,58 +82,54 @@ def fetch_or_build_product(url: str, sub_id: str, image_override: str = "", note
     )
 
     details = lookup_product_details(item_id, shop_id) or {}
-    conn = get_db_connection()
-    db_row = None
-    try:
-        with conn.cursor() as cur:
-            cur.execute(
-                """
-                SELECT title, price, commission, sales, rating, image_url, description, shop_name
-                FROM shopee_products
-                WHERE item_id = %s
-                LIMIT 1
-                """,
-                (str(item_id),),
-            )
-            db_row = cur.fetchone()
-            if image_override and db_row and not db_row[5]:
-                cur.execute(
-                    "UPDATE shopee_products SET image_url = %s WHERE item_id = %s",
-                    (image_override, str(item_id)),
-                )
-                conn.commit()
-    finally:
-        conn.close()
-
+    db_row = get_product_by_item_id(str(item_id)) or {}
     local_row = _lookup_local_catalog_row(str(item_id))
 
-    db_title = (db_row[0] if db_row else None) or ""
+    db_title = db_row.get("title") or ""
     if db_title.startswith("สินค้า Shopee #"):
         db_title = ""
     title = db_title or local_row.get("title") or details.get("title") or f"สินค้า Shopee #{item_id}"
 
     price = (
-        float(db_row[1]) if (db_row and db_row[1] is not None and float(db_row[1]) > 0)
+        float(db_row["price"]) if (db_row.get("price") is not None and float(db_row["price"]) > 0)
         else float(local_row.get("price") or details.get("price") or 0)
     )
     commission = (
         float(local_row["commission_thb"]) if local_row.get("commission_thb") is not None
-        else (float(db_row[2]) if (db_row and db_row[2] is not None) else 0.0)
+        else float(db_row.get("commission") or 0.0)
     )
-    sales = (db_row[3] if db_row else None) or local_row.get("sold") or details.get("sales") or 0
+    sales = db_row.get("sales") or local_row.get("sold") or details.get("sales") or 0
     rating = (
-        float(db_row[4]) if (db_row and db_row[4] is not None and float(db_row[4]) > 0)
+        float(db_row["rating"]) if (db_row.get("rating") is not None and float(db_row["rating"]) > 0)
         else float(local_row.get("rating") or 4.8)
     )
     image_url = (
         image_override
-        or (db_row[5] if db_row else None)
+        or db_row.get("image_url")
         or local_row.get("image_url")
         or details.get("image_url")
         or ""
     )
-    shop_name = (db_row[7] if db_row else None) or local_row.get("shop_name") or ""
-    raw_desc = (db_row[6] if db_row else None) or details.get("description") or ""
+    shop_name = db_row.get("shop_name") or local_row.get("shop_name") or ""
+    raw_desc = db_row.get("description") or details.get("description") or ""
+    try:
+        upsert_shopee_product(
+            {
+                "item_id": str(item_id),
+                "title": title,
+                "price": price,
+                "commission": commission,
+                "image_url": image_url,
+                "affiliate_link": aff_link,
+                "product_link": f"https://shopee.co.th/product/{shop_id}/{item_id}",
+                "shop_name": shop_name,
+                "description": raw_desc,
+                "sales": int(sales or 0) if str(sales).isdigit() else 0,
+                "rating": rating,
+            }
+        )
+    except Exception:
+        pass
     spec_parts = [f"ชื่อรุ่น/สินค้าเต็ม: {title}"]
     if shop_name:
         spec_parts.append(f"ร้านค้า: {shop_name}")
