@@ -2053,3 +2053,78 @@ def api_schedule_delete(request: Request, item_id: int):
         if os.path.isdir(parent):
             shutil.rmtree(parent, ignore_errors=True)
     return {"ok": True}
+
+
+@app.post("/api/schedule/sync-bookopus")
+def api_schedule_sync_bookopus(request: Request):
+    """Scan local /Users/mac/UncleSuperApp/media/bookopus on Mac and import multi-day series as DRAFTs."""
+    _require_auth(request)
+    import json
+    import shutil
+
+    bookopus_media = os.getenv("BOOKOPUS_MEDIA_DIR", "/Users/mac/UncleSuperApp/media/bookopus")
+    if not os.path.isdir(bookopus_media):
+        raise HTTPException(status_code=404, detail=f"Book-Opus media folder not found: {bookopus_media}")
+
+    default_tmpl = "📖 ย้อนดูตอนก่อนหน้า (Day {prev_ep}/7) ได้ที่นี่ครับ 👇\n{prev_url}"
+    imported = 0
+    for pid in sorted(os.listdir(bookopus_media)):
+        pdir = os.path.join(bookopus_media, pid)
+        pj = os.path.join(pdir, "project.json")
+        if not os.path.isdir(pdir) or not os.path.exists(pj):
+            continue
+        vid = os.path.join(pdir, "video_facebook.mp4")
+        if not os.path.exists(vid):
+            vid = os.path.join(pdir, "final_video.mp4")
+        if not os.path.exists(vid):
+            continue
+        try:
+            with open(pj, "r", encoding="utf-8") as f:
+                proj = json.load(f)
+        except Exception:
+            continue
+
+        cap_fb = ((proj.get("captions") or {}).get("facebook") or "").strip()
+        week_plan = (proj.get("week_plan") or "").strip()
+        week_day = proj.get("week_day")
+        if week_plan:
+            skey = f"bookopus-{week_plan}"
+        elif "Day " in cap_fb and "/7" in cap_fb:
+            m_wk = re.search(r"สัปดาห์\s*(\d+)", cap_fb)
+            skey = f"bookopus-week{m_wk.group(1) if m_wk else '1'}"
+        else:
+            continue  # only multi-day series
+
+        ep = int(week_day) if isinstance(week_day, int) and week_day > 0 else 0
+        if not ep:
+            m_d = re.search(r"Day\s*(\d+)\s*/\s*\d+", cap_fb)
+            ep = int(m_d.group(1)) if m_d else 1
+
+        # Skip Day 1 of week1 because it is already posted on Facebook Page
+        if skey == "bookopus-week1" and ep == 1:
+            continue
+
+        cov = os.path.join(pdir, "cover_9x16.jpg")
+        if not os.path.exists(cov):
+            cov = os.path.join(pdir, "cover_1x1.jpg")
+        cov_arg = cov if os.path.exists(cov) else ""
+
+        prev_url = "https://www.facebook.com/reel/1512754806850003/" if (skey == "bookopus-week1" and ep == 2) else ""
+        book_title = ((proj.get("book") or {}).get("title") or "").strip()
+        upsert_scheduled_post(
+            source_project_id=pid,
+            title=(proj.get("title") or book_title or pid).strip(),
+            series_key=skey,
+            episode_number=ep,
+            book_title=book_title,
+            media_type="reel",
+            video_path=vid,
+            cover_path=cov_arg,
+            caption=cap_fb,
+            first_comment_template=default_tmpl,
+            prev_post_url=prev_url,
+            status="DRAFT",
+        )
+        imported += 1
+
+    return {"ok": True, "imported": imported}
