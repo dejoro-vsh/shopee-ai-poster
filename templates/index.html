@@ -67,6 +67,7 @@
       <button onclick="switchTab('studio')" id="tab-studio" class="tab-btn whitespace-nowrap px-4 py-2 rounded-xl border border-slate-800 bg-slate-900 text-sm font-medium transition">✍️ ปั้นบทความ &amp; ชุดยิง Ads</button>
       <button onclick="switchTab('ads')" id="tab-ads" class="tab-btn whitespace-nowrap px-4 py-2 rounded-xl border border-slate-800 bg-slate-900 text-sm font-medium transition">📊 วิเคราะห์ Ads &amp; Breakdown</button>
       <button onclick="switchTab('roi')" id="tab-roi" class="tab-btn whitespace-nowrap px-4 py-2 rounded-xl border border-slate-800 bg-slate-900 text-sm font-medium transition">💰 เทียบกำไร &amp; ROI</button>
+      <button onclick="switchTab('schedule')" id="tab-schedule" class="tab-btn whitespace-nowrap px-4 py-2 rounded-xl border border-slate-800 bg-slate-900 text-sm font-medium transition">📅 คิวคลิป/ตั้งเวลาโพสต์</button>
       <button onclick="switchTab('auto')" id="tab-auto" class="tab-btn whitespace-nowrap px-4 py-2 rounded-xl border border-slate-800 bg-slate-900 text-sm font-medium transition">⚙️ บอท &amp; กฎอัตโนมัติ</button>
     </nav>
 
@@ -386,6 +387,48 @@
         </div>
       </div>
     </section>
+
+    <!-- TAB 6: SCHEDULED REELS & DRAFT QUEUE -->
+    <section id="panel-schedule" class="hidden space-y-4">
+      <div class="bg-slate-900 border border-slate-800 rounded-2xl p-4 space-y-3">
+        <div class="flex flex-wrap items-center justify-between gap-2">
+          <div>
+            <h2 class="text-lg font-bold text-white">📅 คิวคลิป Reel รีวิวหนังสือ &amp; ตั้งเวลาโพสต์อัตโนมัติ</h2>
+            <p class="text-xs text-slate-400">ดึงคลิปที่เรนเดอร์เสร็จจาก Book-Opus มาเก็บเป็น Draft — ถึงเวลาจะโพสต์ Reel + แปะคอมเมนต์แรกลิงก์ตอนก่อนหน้าให้เอง (ไม่ใส่ลิงก์ Shopee)</p>
+          </div>
+          <button onclick="loadSchedule()" class="px-3 py-1.5 rounded-xl bg-slate-800 hover:bg-slate-700 border border-slate-700 text-xs text-slate-200">🔄 รีเฟรชคิว</button>
+        </div>
+
+        <div class="grid grid-cols-1 md:grid-cols-5 gap-3 bg-slate-950/70 border border-slate-800 rounded-xl p-3">
+          <div>
+            <label class="text-[11px] text-slate-400">เลือกชุดซีรีส์</label>
+            <select id="schedSeriesFilter" onchange="loadSchedule()" class="mt-1 w-full bg-slate-900 border border-slate-700 rounded-lg px-2.5 py-2 text-xs text-white">
+              <option value="">ทั้งหมด</option>
+            </select>
+          </div>
+          <div>
+            <label class="text-[11px] text-slate-400">วัน-เวลาเริ่มต้นตอนถัดไป (เวลาไทย)</label>
+            <input id="schedBatchStart" type="datetime-local" class="mt-1 w-full bg-slate-900 border border-slate-700 rounded-lg px-2.5 py-2 text-xs text-white">
+          </div>
+          <div>
+            <label class="text-[11px] text-slate-400">ห่างตอนละ (ชั่วโมง)</label>
+            <input id="schedBatchHours" type="number" value="24" min="1" class="mt-1 w-full bg-slate-900 border border-slate-700 rounded-lg px-2.5 py-2 text-xs text-white">
+          </div>
+          <div>
+            <label class="text-[11px] text-slate-400">ลิงก์ตอนก่อนหน้า (ตอนแรก)</label>
+            <input id="schedEp1Url" type="text" placeholder="https://www.facebook.com/reel/..." class="mt-1 w-full bg-slate-900 border border-slate-700 rounded-lg px-2.5 py-2 text-xs text-white">
+          </div>
+          <div class="flex flex-col justify-end gap-1.5">
+            <label class="flex items-center gap-1.5 text-[11px] text-slate-300">
+              <input id="schedAutoActivate" type="checkbox" class="rounded"> เปิดรอปล่อยทันที (SCHEDULED)
+            </label>
+            <button onclick="applyBatchSchedule()" class="w-full px-3 py-2 rounded-lg bg-orange-600 hover:bg-orange-500 text-xs font-semibold text-white">📆 เรียงวัน-เวลาให้ทั้งชุด</button>
+          </div>
+        </div>
+      </div>
+
+      <div id="schedList" class="space-y-3"></div>
+    </section>
   </div>
 
   <script>
@@ -488,13 +531,14 @@
     }
 
     function switchTab(tab) {
-      ["hunter","studio","ads","roi","auto"].forEach(t => {
+      ["hunter","studio","ads","roi","schedule","auto"].forEach(t => {
         document.getElementById(`panel-${t}`).classList.toggle("hidden", t !== tab);
         document.getElementById(`tab-${t}`).classList.toggle("active", t === tab);
       });
       if (tab === "studio") populateStudioPicker(false);
       if (tab === "ads") loadAdsOverview();
       if (tab === "roi") loadRoi();
+      if (tab === "schedule") loadSchedule();
       if (tab === "auto") loadAutomation();
     }
 
@@ -1693,6 +1737,151 @@
       const res = await api("/api/automation/run-app", { method: "POST" });
       toast(res.message);
       setTimeout(loadAutomation, 2000);
+    }
+
+    // --- TAB 6: SCHEDULED REELS & DRAFTS ---
+    async function loadSchedule() {
+      const sk = document.getElementById("schedSeriesFilter").value || "";
+      const data = await api(`/api/schedule/list?series_key=${encodeURIComponent(sk)}`);
+      const sel = document.getElementById("schedSeriesFilter");
+      const curVal = sel.value;
+      const opts = [`<option value="">ทั้งหมด</option>`].concat(
+        (data.series || []).map(s => `<option value="${esc(s)}" ${s === curVal ? "selected" : ""}>${esc(s)}</option>`)
+      );
+      sel.innerHTML = opts.join("");
+
+      const box = document.getElementById("schedList");
+      const items = data.items || [];
+      if (!items.length) {
+        box.innerHTML = `<div class="bg-slate-900 border border-slate-800 rounded-2xl p-8 text-center text-slate-400 text-sm">ยังไม่มีคิวคลิปจาก Book-Opus</div>`;
+        return;
+      }
+
+      const statusBadge = {
+        DRAFT: "bg-slate-700 text-slate-200",
+        SCHEDULED: "bg-amber-500/20 text-amber-300 border border-amber-500/40",
+        POSTING: "bg-blue-500/20 text-blue-300",
+        POSTED: "bg-emerald-500/20 text-emerald-300 border border-emerald-500/40",
+        FAILED: "bg-rose-500/20 text-rose-300 border border-rose-500/40",
+      };
+
+      box.innerHTML = items.map(it => `
+        <div class="bg-slate-900 border border-slate-800 rounded-2xl p-4 grid grid-cols-1 lg:grid-cols-12 gap-4">
+          <div class="lg:col-span-2 flex flex-col items-center gap-2">
+            ${it.has_cover
+              ? `<img src="/api/schedule/media/${it.id}/cover" class="w-28 aspect-[9/16] object-cover rounded-xl border border-slate-700" alt="cover">`
+              : `<div class="w-28 aspect-[9/16] bg-slate-800 rounded-xl flex items-center justify-center text-xs text-slate-500">No Cover</div>`}
+            ${it.has_video ? `<a href="/api/schedule/media/${it.id}/video" target="_blank" class="text-[11px] px-2.5 py-1 rounded-lg bg-slate-800 hover:bg-slate-700 text-sky-300 border border-slate-700">▶️ ดูคลิป MP4</a>` : ""}
+          </div>
+
+          <div class="lg:col-span-10 space-y-3">
+            <div class="flex flex-wrap items-center justify-between gap-2">
+              <div class="flex flex-wrap items-center gap-2">
+                <span class="px-2.5 py-0.5 rounded-full text-xs font-bold bg-indigo-600/30 text-indigo-300 border border-indigo-500/40">${esc(it.series_key || "series")} • Day ${it.episode_number}</span>
+                <span class="px-2.5 py-0.5 rounded-full text-xs font-semibold ${statusBadge[it.status] || "bg-slate-700"}">${esc(it.status)}</span>
+                <span class="text-sm font-bold text-white">${esc(it.title)}</span>
+              </div>
+              ${it.fb_permalink_url ? `<a href="${esc(it.fb_permalink_url)}" target="_blank" class="text-xs px-3 py-1 rounded-lg bg-emerald-600/20 text-emerald-300 border border-emerald-500/40">🔗 เปิดดู Reel บน FB</a>` : ""}
+            </div>
+
+            <div class="grid grid-cols-1 md:grid-cols-3 gap-3">
+              <div>
+                <label class="text-[11px] text-slate-400">วัน-เวลาที่ต้องการปล่อย (เวลาไทย +07:00)</label>
+                <input id="sched-dt-${it.id}" type="datetime-local" value="${esc(it.scheduled_at_bkk || "")}" ${it.status === "POSTED" ? "disabled" : ""} class="mt-1 w-full bg-slate-950 border border-slate-700 rounded-lg px-2.5 py-1.5 text-xs text-white">
+              </div>
+              <div>
+                <label class="text-[11px] text-slate-400">สถานะ</label>
+                <select id="sched-st-${it.id}" ${it.status === "POSTED" ? "disabled" : ""} class="mt-1 w-full bg-slate-950 border border-slate-700 rounded-lg px-2.5 py-1.5 text-xs text-white">
+                  <option value="DRAFT" ${it.status === "DRAFT" ? "selected" : ""}>DRAFT (ยังไม่ปล่อย)</option>
+                  <option value="SCHEDULED" ${it.status === "SCHEDULED" ? "selected" : ""}>SCHEDULED (รอถึงเวลาปล่อยอัตโนมัติ)</option>
+                  ${it.status === "FAILED" ? `<option value="FAILED" selected>FAILED</option>` : ""}
+                  ${it.status === "POSTED" ? `<option value="POSTED" selected>POSTED</option>` : ""}
+                </select>
+              </div>
+              <div>
+                <label class="text-[11px] text-slate-400">ลิงก์ตอนก่อนหน้า (เว้นว่างให้รับจากตอนก่อนหน้าอัตโนมัติ)</label>
+                <input id="sched-prev-${it.id}" type="text" value="${esc(it.prev_post_url || "")}" placeholder="${esc(it.effective_prev_url ? "อัตโนมัติ: " + it.effective_prev_url : "รอตอนก่อนหน้าปล่อย...")}" class="mt-1 w-full bg-slate-950 border border-slate-700 rounded-lg px-2.5 py-1.5 text-xs text-white">
+              </div>
+            </div>
+
+            <div class="grid grid-cols-1 md:grid-cols-2 gap-3">
+              <div>
+                <label class="text-[11px] text-slate-400">แคปชั่นโพสต์ Facebook (ไม่มีลิงก์)</label>
+                <textarea id="sched-cap-${it.id}" rows="4" class="mt-1 w-full bg-slate-950 border border-slate-700 rounded-lg p-2 text-xs text-slate-200">${esc(it.caption || "")}</textarea>
+              </div>
+              <div>
+                <label class="text-[11px] text-slate-400">คอมเมนต์แรก (ใส่ {prev_url} เพื่อดึงลิงก์ตอนก่อนหน้า)</label>
+                <textarea id="sched-cmt-${it.id}" rows="3" class="mt-1 w-full bg-slate-950 border border-slate-700 rounded-lg p-2 text-xs text-slate-200">${esc(it.first_comment_template || "")}</textarea>
+                <div class="mt-1 text-[11px] text-slate-400">ตัวอย่างคอมเมนต์จริง: <span class="text-sky-300">${esc(it.preview_comment || "(ยังไม่มีลิงก์ตอนก่อนหน้า)")}</span></div>
+              </div>
+            </div>
+
+            ${it.last_error ? `<div class="text-xs text-rose-400 bg-rose-950/40 border border-rose-500/30 rounded-lg px-3 py-1.5">⚠️ ${esc(it.last_error)}</div>` : ""}
+
+            <div class="flex flex-wrap gap-2">
+              ${it.status !== "POSTED" ? `
+                <button onclick="saveScheduleItem(${it.id})" class="px-3 py-1.5 rounded-lg bg-sky-600 hover:bg-sky-500 text-xs font-semibold text-white">💾 บันทึกการตั้งค่า</button>
+                <button onclick="publishScheduleNow(${it.id})" class="px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-xs font-semibold text-white">🚀 โพสต์ลง FB ตอนนี้</button>
+              ` : ""}
+              <button onclick="deleteScheduleItem(${it.id})" class="px-3 py-1.5 rounded-lg bg-rose-600/20 hover:bg-rose-600/40 text-xs text-rose-300 border border-rose-500/30">🗑️ ลบ</button>
+            </div>
+          </div>
+        </div>
+      `).join("");
+    }
+
+    async function saveScheduleItem(id) {
+      await api("/api/schedule/update", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          id,
+          scheduled_at_bkk: document.getElementById(`sched-dt-${id}`).value,
+          status: document.getElementById(`sched-st-${id}`).value,
+          prev_post_url: document.getElementById(`sched-prev-${id}`).value,
+          caption: document.getElementById(`sched-cap-${id}`).value,
+          first_comment_template: document.getElementById(`sched-cmt-${id}`).value,
+        }),
+      });
+      toast("บันทึกการตั้งค่าแล้ว ✅");
+      loadSchedule();
+    }
+
+    async function applyBatchSchedule() {
+      const start = document.getElementById("schedBatchStart").value;
+      if (!start) return toast("กรุณาเลือกวัน-เวลาเริ่มต้นก่อน", true);
+      const res = await api("/api/schedule/batch-dates", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          series_key: document.getElementById("schedSeriesFilter").value || "",
+          start_datetime_bkk: start,
+          interval_hours: Number(document.getElementById("schedBatchHours").value || 24),
+          ep1_url: document.getElementById("schedEp1Url").value || "",
+          auto_activate: document.getElementById("schedAutoActivate").checked,
+        }),
+      });
+      toast(`เรียงวัน-เวลาให้ ${res.updated} ตอนเรียบร้อย ✅`);
+      loadSchedule();
+    }
+
+    async function publishScheduleNow(id) {
+      toast("กำลังอัปโหลด Reel + ลงคอมเมนต์แรก...");
+      try {
+        await saveScheduleItem(id);
+        const res = await api(`/api/schedule/publish-now/${id}`, { method: "POST" });
+        toast("โพสต์ Reel + คอมเมนต์แรกสำเร็จ ✅");
+        loadSchedule();
+      } catch (e) {
+        toast(e.message, true);
+        loadSchedule();
+      }
+    }
+
+    async function deleteScheduleItem(id) {
+      await api(`/api/schedule/${id}`, { method: "DELETE" });
+      toast("ลบรายการแล้ว");
+      loadSchedule();
     }
 
     checkAuth();

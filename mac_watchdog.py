@@ -184,8 +184,16 @@ def main() -> None:
     rotate_large_cron_logs()
     _save_state(state)
 
+    due_reels = []
+    try:
+        from reel_scheduler import run_due_posts
+
+        due_reels = run_due_posts()
+    except Exception as e:
+        due_reels = [{"error": str(e)}]
+
     ts = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
-    print(json.dumps({"ts": ts, "checks": results}, ensure_ascii=False))
+    print(json.dumps({"ts": ts, "checks": results, "due_reels": due_reels}, ensure_ascii=False))
 
 
 if __name__ == "__main__":

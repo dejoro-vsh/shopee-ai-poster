@@ -14,7 +14,7 @@ from typing import Dict, List, Optional
 import requests
 from dotenv import load_dotenv
 from fastapi import FastAPI, File, Form, HTTPException, Request, UploadFile
-from fastapi.responses import HTMLResponse, JSONResponse
+from fastapi.responses import FileResponse, HTMLResponse, JSONResponse
 from pydantic import BaseModel
 
 load_dotenv()
@@ -26,15 +26,21 @@ from custom_link_generator import generate_affiliate_link
 from db import (
     add_roi_entry,
     delete_roi_entry,
+    delete_scheduled_post,
     get_db_connection,
     get_product_by_item_id,
     get_recent_posted,
+    get_scheduled_post,
     get_tracked_ads,
     init_db,
     list_roi_entries,
+    list_scheduled_posts,
     lookup_review_status,
     mark_as_posted,
+    update_scheduled_post,
+    upsert_scheduled_post,
 )
+from reel_scheduler import publish_scheduled_item, render_first_comment
 from find_ad_winners import (
     RapidShopeeClient,
     _parse_float,
@@ -174,6 +180,24 @@ class RoiEntryRequest(BaseModel):
     gross_sales_thb: float = 0.0
     commission_thb: float = 0.0
     notes: str = ""
+
+
+class ScheduleUpdateRequest(BaseModel):
+    id: int
+    title: Optional[str] = None
+    caption: Optional[str] = None
+    first_comment_template: Optional[str] = None
+    prev_post_url: Optional[str] = None
+    scheduled_at_bkk: Optional[str] = None
+    status: Optional[str] = None
+
+
+class ScheduleBatchRequest(BaseModel):
+    series_key: str = ""
+    start_datetime_bkk: str
+    interval_hours: int = 24
+    ep1_url: str = ""
+    auto_activate: bool = False
 
 
 def _extract_action(actions: list, types: tuple) -> int:
@@ -1860,3 +1884,172 @@ def api_automation_run_app(request: Request):
         return {"ok": True, "message": "สั่งรัน app.py ในพื้นหลังแล้ว รอดูผลใน Log ได้เลย"}
     except Exception as e:
         raise HTTPException(status_code=500, detail=str(e))
+
+
+SCHEDULE_MEDIA_DIR = os.path.join(BASE_DIR, "scheduled_media")
+
+
+@app.post("/api/schedule/upload")
+async def api_schedule_upload(
+    request: Request,
+    source_project_id: str = Form(...),
+    series_key: str = Form(""),
+    episode_number: int = Form(1),
+    title: str = Form(...),
+    book_title: str = Form(""),
+    media_type: str = Form("reel"),
+    caption: str = Form(""),
+    first_comment_template: str = Form(""),
+    prev_post_url: str = Form(""),
+    scheduled_at_bkk: str = Form(""),
+    status: str = Form("DRAFT"),
+    video_file: UploadFile = File(None),
+    cover_file: UploadFile = File(None),
+):
+    _require_auth(request)
+    safe_id = re.sub(r"[^a-zA-Z0-9_-]+", "-", source_project_id).strip("-") or f"sched-{int(datetime.now().timestamp())}"
+    item_dir = os.path.join(SCHEDULE_MEDIA_DIR, safe_id)
+    os.makedirs(item_dir, exist_ok=True)
+
+    video_path = ""
+    if video_file and video_file.filename:
+        ext = os.path.splitext(video_file.filename)[1].lower() or ".mp4"
+        video_path = os.path.join(item_dir, f"video{ext}")
+        with open(video_path, "wb") as f:
+            while True:
+                chunk = await video_file.read(1024 * 1024)
+                if not chunk:
+                    break
+                f.write(chunk)
+
+    cover_path = ""
+    if cover_file and cover_file.filename:
+        cext = os.path.splitext(cover_file.filename)[1].lower() or ".jpg"
+        cover_path = os.path.join(item_dir, f"cover{cext}")
+        with open(cover_path, "wb") as f:
+            f.write(await cover_file.read())
+
+    item = upsert_scheduled_post(
+        source_project_id=source_project_id,
+        title=title,
+        series_key=series_key,
+        episode_number=episode_number,
+        book_title=book_title,
+        media_type=media_type,
+        video_path=video_path,
+        cover_path=cover_path,
+        caption=caption,
+        first_comment_template=first_comment_template,
+        prev_post_url=prev_post_url,
+        scheduled_at_bkk=scheduled_at_bkk,
+        status=status,
+    )
+    return {"ok": True, "item": item}
+
+
+@app.get("/api/schedule/list")
+def api_schedule_list(request: Request, series_key: str = ""):
+    _require_auth(request)
+    items = list_scheduled_posts(series_key=series_key)
+    for it in items:
+        it["has_video"] = bool(it.get("video_path") and os.path.exists(it["video_path"]))
+        it["has_cover"] = bool(it.get("cover_path") and os.path.exists(it["cover_path"]))
+        it["preview_comment"] = render_first_comment(
+            it.get("first_comment_template") or "",
+            prev_url=it.get("effective_prev_url") or "",
+            episode_number=int(it.get("episode_number") or 1),
+        )
+    series_list = sorted({(it.get("series_key") or "").strip() for it in items if (it.get("series_key") or "").strip()})
+    return {"ok": True, "items": items, "series": series_list}
+
+
+@app.get("/api/schedule/media/{item_id}/{kind}")
+def api_schedule_media(request: Request, item_id: int, kind: str):
+    _require_auth(request)
+    it = get_scheduled_post(item_id)
+    if not it:
+        raise HTTPException(status_code=404, detail="Item not found")
+    target = it.get("cover_path") if kind == "cover" else it.get("video_path")
+    if not target or not os.path.exists(target):
+        raise HTTPException(status_code=404, detail="Media file not found")
+    media_type = "image/jpeg" if kind == "cover" else "video/mp4"
+    return FileResponse(target, media_type=media_type)
+
+
+@app.post("/api/schedule/update")
+def api_schedule_update(request: Request, payload: ScheduleUpdateRequest):
+    _require_auth(request)
+    fields = {}
+    if payload.title is not None:
+        fields["title"] = payload.title.strip()
+    if payload.caption is not None:
+        fields["caption"] = payload.caption.strip()
+    if payload.first_comment_template is not None:
+        fields["first_comment_template"] = payload.first_comment_template.strip()
+    if payload.prev_post_url is not None:
+        fields["prev_post_url"] = payload.prev_post_url.strip()
+    if payload.scheduled_at_bkk is not None:
+        fields["scheduled_at_bkk"] = payload.scheduled_at_bkk.strip()
+    if payload.status is not None and payload.status in ("DRAFT", "SCHEDULED", "FAILED"):
+        fields["status"] = payload.status
+        fields["last_error"] = ""
+    updated = update_scheduled_post(payload.id, fields)
+    if not updated:
+        raise HTTPException(status_code=404, detail="Item not found")
+    return {"ok": True, "item": updated}
+
+
+@app.post("/api/schedule/batch-dates")
+def api_schedule_batch_dates(request: Request, payload: ScheduleBatchRequest):
+    _require_auth(request)
+    from datetime import timedelta
+
+    items = list_scheduled_posts(series_key=payload.series_key)
+    candidates = [it for it in items if it.get("status") != "POSTED"]
+    if not candidates:
+        return {"ok": True, "updated": 0}
+
+    clean_start = (payload.start_datetime_bkk or "").strip().replace("T", " ")[:16]
+    try:
+        base_dt = datetime.strptime(clean_start, "%Y-%m-%d %H:%M")
+    except Exception:
+        raise HTTPException(status_code=400, detail="รูปแบบวันเวลาไม่ถูกต้อง (ต้องเป็น YYYY-MM-DDTHH:MM)")
+
+    updated_count = 0
+    for idx, it in enumerate(candidates):
+        target_dt = base_dt + timedelta(hours=int(payload.interval_hours or 24) * idx)
+        fields = {
+            "scheduled_at_bkk": target_dt.strftime("%Y-%m-%dT%H:%M"),
+        }
+        if idx == 0 and payload.ep1_url.strip():
+            fields["prev_post_url"] = payload.ep1_url.strip()
+        if payload.auto_activate:
+            fields["status"] = "SCHEDULED"
+        update_scheduled_post(int(it["id"]), fields)
+        updated_count += 1
+    return {"ok": True, "updated": updated_count}
+
+
+@app.post("/api/schedule/publish-now/{item_id}")
+def api_schedule_publish_now(request: Request, item_id: int):
+    _require_auth(request)
+    res = publish_scheduled_item(item_id)
+    if not res.get("ok"):
+        raise HTTPException(status_code=400, detail=res.get("error") or "Publish failed")
+    return res
+
+
+@app.delete("/api/schedule/{item_id}")
+def api_schedule_delete(request: Request, item_id: int):
+    _require_auth(request)
+    import shutil
+
+    removed = delete_scheduled_post(item_id)
+    if not removed:
+        raise HTTPException(status_code=404, detail="Item not found")
+    vpath = removed.get("video_path") or removed.get("cover_path") or ""
+    if vpath and SCHEDULE_MEDIA_DIR in vpath:
+        parent = os.path.dirname(vpath)
+        if os.path.isdir(parent):
+            shutil.rmtree(parent, ignore_errors=True)
+    return {"ok": True}

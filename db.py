@@ -1,6 +1,6 @@
 import os
 import sqlite3
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from typing import Dict, List, Optional
 
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
@@ -116,6 +116,33 @@ def init_db():
                 notes TEXT DEFAULT '',
                 created_at TEXT DEFAULT CURRENT_TIMESTAMP
             );
+
+            CREATE TABLE IF NOT EXISTS scheduled_posts (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                source_system TEXT DEFAULT 'bookopus',
+                source_project_id TEXT UNIQUE,
+                series_key TEXT DEFAULT '',
+                episode_number INTEGER DEFAULT 1,
+                title TEXT NOT NULL,
+                book_title TEXT DEFAULT '',
+                media_type TEXT DEFAULT 'reel',
+                video_path TEXT DEFAULT '',
+                cover_path TEXT DEFAULT '',
+                caption TEXT DEFAULT '',
+                first_comment_template TEXT DEFAULT '',
+                prev_post_url TEXT DEFAULT '',
+                affiliate_link TEXT DEFAULT '',
+                scheduled_at TEXT DEFAULT '',
+                status TEXT DEFAULT 'DRAFT',
+                fb_video_id TEXT DEFAULT '',
+                fb_post_id TEXT DEFAULT '',
+                fb_permalink_url TEXT DEFAULT '',
+                first_comment_id TEXT DEFAULT '',
+                last_error TEXT DEFAULT '',
+                created_at TEXT DEFAULT CURRENT_TIMESTAMP,
+                posted_at TEXT DEFAULT ''
+            );
+            CREATE INDEX IF NOT EXISTS idx_sched_due ON scheduled_posts(status, scheduled_at);
             """
         )
         conn.commit()
@@ -786,5 +813,304 @@ def delete_roi_entry(entry_id: int):
     try:
         conn.execute("DELETE FROM shopee_roi_entries WHERE id = ?", (int(entry_id),))
         conn.commit()
+    finally:
+        conn.close()
+
+
+_BKK_TZ = timezone(timedelta(hours=7))
+
+
+def bkk_to_utc_iso(bkk_str: str) -> str:
+    """Convert Asia/Bangkok 'YYYY-MM-DD HH:MM' or 'YYYY-MM-DDTHH:MM' string into UTC ISO-8601."""
+    raw = (bkk_str or "").strip()
+    if not raw:
+        return ""
+    if raw.endswith("Z") or "+" in raw[10:]:
+        dt = datetime.fromisoformat(raw.replace("Z", "+00:00"))
+        return dt.astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+    clean = raw.replace("T", " ")[:16]
+    dt_bkk = datetime.strptime(clean, "%Y-%m-%d %H:%M").replace(tzinfo=_BKK_TZ)
+    return dt_bkk.astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+def utc_iso_to_bkk_input(utc_str: str) -> str:
+    """Convert UTC ISO timestamp to HTML datetime-local 'YYYY-MM-DDTHH:MM' in Asia/Bangkok (+07:00)."""
+    raw = (utc_str or "").strip()
+    if not raw:
+        return ""
+    try:
+        dt = datetime.fromisoformat(raw.replace("Z", "+00:00"))
+        if dt.tzinfo is None:
+            dt = dt.replace(tzinfo=timezone.utc)
+        return dt.astimezone(_BKK_TZ).strftime("%Y-%m-%dT%H:%M")
+    except Exception:
+        return ""
+
+
+def _decorate_scheduled_row(r: sqlite3.Row) -> dict:
+    d = dict(r)
+    d["scheduled_at_bkk"] = utc_iso_to_bkk_input(d.get("scheduled_at") or "")
+    return d
+
+
+def upsert_scheduled_post(
+    source_project_id: str,
+    title: str,
+    series_key: str = "",
+    episode_number: int = 1,
+    book_title: str = "",
+    media_type: str = "reel",
+    video_path: str = "",
+    cover_path: str = "",
+    caption: str = "",
+    first_comment_template: str = "",
+    prev_post_url: str = "",
+    affiliate_link: str = "",
+    scheduled_at_bkk: str = "",
+    status: str = "DRAFT",
+    source_system: str = "bookopus",
+) -> dict:
+    """Insert or refresh a scheduled/draft post without clobbering already-posted state."""
+    init_db()
+    pid = (source_project_id or "").strip() or f"manual-{int(datetime.now().timestamp())}"
+    utc_sched = bkk_to_utc_iso(scheduled_at_bkk) if scheduled_at_bkk else ""
+    allowed_status = status if status in ("DRAFT", "SCHEDULED") else "DRAFT"
+
+    conn = get_db_connection()
+    try:
+        existing = conn.execute(
+            "SELECT * FROM scheduled_posts WHERE source_project_id = ?", (pid,)
+        ).fetchone()
+        if existing:
+            ex = dict(existing)
+            if ex.get("status") == "POSTED":
+                return _decorate_scheduled_row(existing)
+            conn.execute(
+                """
+                UPDATE scheduled_posts
+                SET series_key = COALESCE(NULLIF(?, ''), series_key),
+                    episode_number = ?,
+                    title = ?,
+                    book_title = COALESCE(NULLIF(?, ''), book_title),
+                    media_type = ?,
+                    video_path = COALESCE(NULLIF(?, ''), video_path),
+                    cover_path = COALESCE(NULLIF(?, ''), cover_path),
+                    caption = CASE WHEN status = 'DRAFT' THEN ? ELSE caption END,
+                    first_comment_template = CASE
+                        WHEN first_comment_template = '' THEN ?
+                        ELSE first_comment_template
+                    END,
+                    prev_post_url = COALESCE(NULLIF(?, ''), prev_post_url),
+                    affiliate_link = COALESCE(NULLIF(?, ''), affiliate_link)
+                WHERE source_project_id = ?
+                """,
+                (
+                    series_key.strip(),
+                    int(episode_number or 1),
+                    (title or "รีวิวหนังสือ").strip(),
+                    book_title.strip(),
+                    media_type.strip() or "reel",
+                    video_path.strip(),
+                    cover_path.strip(),
+                    caption,
+                    first_comment_template,
+                    prev_post_url.strip(),
+                    affiliate_link.strip(),
+                    pid,
+                ),
+            )
+        else:
+            conn.execute(
+                """
+                INSERT INTO scheduled_posts (
+                    source_system, source_project_id, series_key, episode_number, title,
+                    book_title, media_type, video_path, cover_path, caption,
+                    first_comment_template, prev_post_url, affiliate_link,
+                    scheduled_at, status, created_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                """,
+                (
+                    source_system,
+                    pid,
+                    series_key.strip(),
+                    int(episode_number or 1),
+                    (title or "รีวิวหนังสือ").strip(),
+                    book_title.strip(),
+                    media_type.strip() or "reel",
+                    video_path.strip(),
+                    cover_path.strip(),
+                    caption,
+                    first_comment_template,
+                    prev_post_url.strip(),
+                    affiliate_link.strip(),
+                    utc_sched,
+                    allowed_status,
+                    _utc_iso_now(),
+                ),
+            )
+        conn.commit()
+        row = conn.execute(
+            "SELECT * FROM scheduled_posts WHERE source_project_id = ?", (pid,)
+        ).fetchone()
+        return _decorate_scheduled_row(row)
+    finally:
+        conn.close()
+
+
+def list_scheduled_posts(series_key: str = "") -> List[dict]:
+    init_db()
+    conn = get_db_connection()
+    try:
+        if series_key:
+            rows = conn.execute(
+                "SELECT * FROM scheduled_posts WHERE series_key = ? ORDER BY episode_number ASC, id ASC",
+                (series_key.strip(),),
+            ).fetchall()
+        else:
+            rows = conn.execute(
+                "SELECT * FROM scheduled_posts ORDER BY series_key ASC, episode_number ASC, id ASC"
+            ).fetchall()
+        out = []
+        for r in rows:
+            d = _decorate_scheduled_row(r)
+            d["effective_prev_url"] = resolve_prev_post_url(d, conn=conn)
+            out.append(d)
+        return out
+    finally:
+        conn.close()
+
+
+def get_scheduled_post(item_id: int) -> Optional[dict]:
+    init_db()
+    conn = get_db_connection()
+    try:
+        row = conn.execute("SELECT * FROM scheduled_posts WHERE id = ?", (int(item_id),)).fetchone()
+        if not row:
+            return None
+        d = _decorate_scheduled_row(row)
+        d["effective_prev_url"] = resolve_prev_post_url(d, conn=conn)
+        return d
+    finally:
+        conn.close()
+
+
+def update_scheduled_post(item_id: int, fields: dict) -> Optional[dict]:
+    init_db()
+    allowed = {
+        "series_key",
+        "episode_number",
+        "title",
+        "book_title",
+        "caption",
+        "first_comment_template",
+        "prev_post_url",
+        "affiliate_link",
+        "scheduled_at",
+        "status",
+        "fb_video_id",
+        "fb_post_id",
+        "fb_permalink_url",
+        "first_comment_id",
+        "last_error",
+        "posted_at",
+    }
+    updates = {}
+    for k, v in fields.items():
+        if k == "scheduled_at_bkk":
+            updates["scheduled_at"] = bkk_to_utc_iso(str(v or ""))
+        elif k in allowed:
+            updates[k] = v
+    if not updates:
+        return get_scheduled_post(item_id)
+
+    conn = get_db_connection()
+    try:
+        set_clause = ", ".join(f"{k} = ?" for k in updates.keys())
+        params = list(updates.values()) + [int(item_id)]
+        conn.execute(f"UPDATE scheduled_posts SET {set_clause} WHERE id = ?", params)
+        conn.commit()
+        row = conn.execute("SELECT * FROM scheduled_posts WHERE id = ?", (int(item_id),)).fetchone()
+        return _decorate_scheduled_row(row) if row else None
+    finally:
+        conn.close()
+
+
+def delete_scheduled_post(item_id: int) -> Optional[dict]:
+    init_db()
+    conn = get_db_connection()
+    try:
+        row = conn.execute("SELECT * FROM scheduled_posts WHERE id = ?", (int(item_id),)).fetchone()
+        if not row:
+            return None
+        d = dict(row)
+        conn.execute("DELETE FROM scheduled_posts WHERE id = ?", (int(item_id),))
+        conn.commit()
+        return d
+    finally:
+        conn.close()
+
+
+def get_due_scheduled_posts() -> List[dict]:
+    init_db()
+    now_utc = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+    conn = get_db_connection()
+    try:
+        rows = conn.execute(
+            """
+            SELECT * FROM scheduled_posts
+            WHERE status = 'SCHEDULED' AND scheduled_at != '' AND scheduled_at <= ?
+            ORDER BY scheduled_at ASC, episode_number ASC, id ASC
+            """,
+            (now_utc,),
+        ).fetchall()
+        return [_decorate_scheduled_row(r) for r in rows]
+    finally:
+        conn.close()
+
+
+def resolve_prev_post_url(item: dict, conn: Optional[sqlite3.Connection] = None) -> str:
+    explicit = (item.get("prev_post_url") or "").strip()
+    if explicit:
+        return explicit
+    skey = (item.get("series_key") or "").strip()
+    ep = int(item.get("episode_number") or 0)
+    if not skey or ep <= 1:
+        return ""
+    own_conn = conn is None
+    c = conn or get_db_connection()
+    try:
+        row = c.execute(
+            """
+            SELECT fb_permalink_url FROM scheduled_posts
+            WHERE series_key = ? AND episode_number < ? AND fb_permalink_url != ''
+            ORDER BY episode_number DESC LIMIT 1
+            """,
+            (skey, ep),
+        ).fetchone()
+        return str(row[0]).strip() if row and row[0] else ""
+    finally:
+        if own_conn:
+            c.close()
+
+
+def propagate_next_episode_prev_url(series_key: str, current_episode: int, permalink_url: str):
+    if not series_key or not permalink_url:
+        return
+    conn = get_db_connection()
+    try:
+        row = conn.execute(
+            """
+            SELECT id, prev_post_url FROM scheduled_posts
+            WHERE series_key = ? AND episode_number > ?
+            ORDER BY episode_number ASC LIMIT 1
+            """,
+            (series_key, int(current_episode)),
+        ).fetchone()
+        if row and not (row["prev_post_url"] or "").strip():
+            conn.execute(
+                "UPDATE scheduled_posts SET prev_post_url = ? WHERE id = ?",
+                (permalink_url.strip(), int(row["id"])),
+            )
+            conn.commit()
     finally:
         conn.close()

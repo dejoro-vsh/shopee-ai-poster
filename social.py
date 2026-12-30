@@ -80,26 +80,135 @@ class SocialPoster:
             parts.append(f"📖 อ่านรีวิวฉบับเต็ม (จุดเด่น/ข้อสังเกต):\n{clean_link}")
         return "\n\n".join(parts)
 
-    def _post_first_comment(self, post_id, link, aff_link=""):
-        """Post affiliate + review links as the 1st comment; return True on success."""
-        comment_msg = self._build_links_block(link, aff_link)
-        if not comment_msg:
-            return False
+    def _post_comment_raw(self, target_id, comment_msg):
+        """Post a comment on a Page post or Reel target_id; returns (ok, comment_id_or_err)."""
+        clean_msg = (comment_msg or "").strip()
+        if not target_id or not clean_msg:
+            return False, "Missing target_id or empty message"
         try:
-            comment_url = f"https://graph.facebook.com/v21.0/{post_id}/comments"
+            comment_url = f"https://graph.facebook.com/v21.0/{target_id}/comments"
             res = self.session.post(
                 comment_url,
-                data={"message": comment_msg, "access_token": self.fb_access_token},
+                data={"message": clean_msg, "access_token": self.fb_access_token},
                 timeout=20,
             )
             if not res.ok:
-                print(f"  ⚠️ Could not post first comment on {post_id}: {res.status_code} {res.text}")
-                return False
-            print(f"  💬 First comment with links posted on {post_id}!")
-            return True
+                err_txt = f"{res.status_code} {res.text}"
+                print(f"  ⚠️ Could not post comment on {target_id}: {err_txt}")
+                return False, err_txt
+            cid = str(res.json().get("id") or "")
+            print(f"  💬 First comment posted on {target_id}: {cid}")
+            return True, cid
         except Exception as e:
-            print(f"  ⚠️ Could not post first comment on {post_id}: {e}")
-            return False
+            print(f"  ⚠️ Could not post comment on {target_id}: {e}")
+            return False, str(e)
+
+    def _post_first_comment(self, post_id, link, aff_link=""):
+        """Post affiliate + review links as the 1st comment; return True on success."""
+        comment_msg = self._build_links_block(link, aff_link)
+        ok, _ = self._post_comment_raw(post_id, comment_msg)
+        return ok
+
+    def post_reel_to_facebook(self, video_path, caption, title="", first_comment=""):
+        """Publish an MP4 vertical video as a Facebook Reel and auto-post the 1st comment."""
+        import time
+
+        if not self.fb_page_id or not self.fb_access_token:
+            return {"ok": False, "error": "Missing FB_PAGE_ID or FB_ACCESS_TOKEN"}
+        if not video_path or not os.path.exists(video_path):
+            return {"ok": False, "error": f"Video file not found: {video_path}"}
+
+        file_size = os.path.getsize(video_path)
+        init_url = f"https://graph.facebook.com/v21.0/{self.fb_page_id}/video_reels"
+        try:
+            r_start = self.session.post(
+                init_url,
+                data={"upload_phase": "start", "access_token": self.fb_access_token},
+                timeout=25,
+            )
+            r_start.raise_for_status()
+            start_data = r_start.json()
+            video_id = str(start_data.get("video_id") or "")
+            upload_url = start_data.get("upload_url") or ""
+            if not video_id or not upload_url:
+                return {"ok": False, "error": f"Failed to initialize Reel upload: {start_data}"}
+
+            with open(video_path, "rb") as vf:
+                r_up = self.session.post(
+                    upload_url,
+                    data=vf,
+                    headers={
+                        "Authorization": f"OAuth {self.fb_access_token}",
+                        "offset": "0",
+                        "file_size": str(file_size),
+                        "Content-Type": "application/octet-stream",
+                    },
+                    timeout=180,
+                )
+                r_up.raise_for_status()
+
+            finish_data = {
+                "upload_phase": "finish",
+                "access_token": self.fb_access_token,
+                "video_id": video_id,
+                "video_state": "PUBLISHED",
+                "description": (caption or "").strip(),
+            }
+            if title:
+                finish_data["title"] = title[:95]
+
+            r_fin = self.session.post(init_url, data=finish_data, timeout=45)
+            r_fin.raise_for_status()
+
+            post_node_id = ""
+            permalink_url = f"https://www.facebook.com/reel/{video_id}/"
+            for _ in range(4):
+                time.sleep(3)
+                try:
+                    meta = self.session.get(
+                        f"https://graph.facebook.com/v21.0/{video_id}",
+                        params={"fields": "id,permalink_url,post_id", "access_token": self.fb_access_token},
+                        timeout=15,
+                    )
+                    if meta.ok:
+                        mj = meta.json()
+                        if mj.get("permalink_url"):
+                            raw_perm = str(mj["permalink_url"])
+                            permalink_url = (
+                                raw_perm if raw_perm.startswith("http") else f"https://www.facebook.com{raw_perm}"
+                            )
+                        if mj.get("post_id"):
+                            post_node_id = str(mj["post_id"])
+                            break
+                except Exception:
+                    pass
+
+            full_post_id = f"{self.fb_page_id}_{post_node_id}" if post_node_id else ""
+            comment_id = ""
+            comment_error = ""
+            if (first_comment or "").strip():
+                targets = [t for t in (full_post_id, video_id) if t]
+                for tgt in targets:
+                    ok_c, res_c = self._post_comment_raw(tgt, first_comment)
+                    if ok_c:
+                        comment_id = res_c
+                        comment_error = ""
+                        break
+                    comment_error = res_c
+
+            return {
+                "ok": True,
+                "video_id": video_id,
+                "post_id": full_post_id or video_id,
+                "permalink_url": permalink_url,
+                "comment_id": comment_id,
+                "comment_error": comment_error,
+            }
+        except Exception as e:
+            detail = str(e)
+            if hasattr(e, "response") and e.response is not None:
+                detail = f"{detail} | {e.response.text}"
+            return {"ok": False, "error": detail}
 
     def _deliver_post_links(self, post_id, original_message, link, aff_link=""):
         """Post affiliate + review links strictly as the 1st comment (never bundle into main caption)."""
