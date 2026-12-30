@@ -192,7 +192,20 @@ def main(force_fb: bool = False):
     else:
         print(f"✅ Blog published! URL: {blog_url}")
         social_link = blog_url
-        
+
+    social_aff_link = ""
+    if not is_knowledge_time and selected_prod:
+        social_aff_link = (selected_prod.get("aff_link") or "").strip()
+        try:
+            from db import get_product_by_item_id
+
+            stored_prod = get_product_by_item_id(str(selected_prod["product_id"]))
+            stored_aff = (stored_prod or {}).get("affiliate_link", "").strip()
+            if stored_aff.startswith("https://s.shopee.co.th/") and "an_redir" not in stored_aff:
+                social_aff_link = stored_aff
+        except Exception:
+            pass
+
     # 4. Post to Social Media (Facebook gated to FB_POST_HOURS e.g. 10,19; Web SEO runs every round)
     post_fb_now = _should_post_facebook(current_hour, force_fb=force_fb)
     if post_fb_now:
@@ -206,6 +219,7 @@ def main(force_fb: bool = False):
         image_url=social_image, 
         link=social_link,
         post_facebook=post_fb_now,
+        aff_link=social_aff_link,
     )
     
     print("✅ Finished!")

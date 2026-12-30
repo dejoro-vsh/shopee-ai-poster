@@ -41,7 +41,7 @@ class SocialPoster:
             return None
         return url.replace("cf.shopee.co.th/file/", "down-th.img.susercontent.com/file/")
 
-    def post_all(self, ai_result, image_url, link, post_facebook=True):
+    def post_all(self, ai_result, image_url, link, post_facebook=True, aff_link=""):
         """Helper to post to all configured platforms using specific captions"""
         # Strip [LINK] from Facebook main caption so outbound links stay in the 1st comment only
         raw_fb = ai_result.get('caption_facebook', '')
@@ -53,7 +53,7 @@ class SocialPoster:
         if not post_facebook:
             results['facebook'] = "Skipped (Outside FB_POST_HOURS - Web SEO only)"
         elif self.fb_page_id and self.fb_access_token and cap_fb:
-            results['facebook'] = self.post_to_facebook(cap_fb, image_url=image_url, link=link)
+            results['facebook'] = self.post_to_facebook(cap_fb, image_url=image_url, link=link, aff_link=aff_link)
         else:
             results['facebook'] = "Skipped (Missing API Key or Caption)"
             
@@ -69,22 +69,67 @@ class SocialPoster:
             
         return results
 
-    def _post_first_comment(self, post_id, link):
-        """Post the review/affiliate link as the 1st comment so the main Facebook caption stays link-free."""
+    def _build_links_block(self, link, aff_link=""):
+        """Format review + Shopee affiliate links cleanly for 1st comment or fallback caption."""
+        parts = []
+        clean_aff = (aff_link or "").strip()
+        clean_link = (link or "").strip()
+        if clean_aff:
+            parts.append(f"🛒 พิกัดเช็กราคา & ส่วนลด บน Shopee:\n{clean_aff}")
+        if clean_link and clean_link != clean_aff:
+            parts.append(f"📖 อ่านรีวิวฉบับเต็ม (จุดเด่น/ข้อสังเกต):\n{clean_link}")
+        return "\n\n".join(parts)
+
+    def _post_first_comment(self, post_id, link, aff_link=""):
+        """Post affiliate + review links as the 1st comment; return True on success."""
+        comment_msg = self._build_links_block(link, aff_link)
+        if not comment_msg:
+            return False
         try:
             comment_url = f"https://graph.facebook.com/v21.0/{post_id}/comments"
-            comment_msg = f"📖 อ่านรีวิวฉบับเต็ม (จุดเด่น/ข้อสังเกต) + พิกัดสินค้าได้ที่นี่ครับ:\n{link}"
             res = self.session.post(
                 comment_url,
                 data={"message": comment_msg, "access_token": self.fb_access_token},
                 timeout=20,
             )
-            res.raise_for_status()
-            print(f"  💬 First comment with link posted on {post_id}!")
+            if not res.ok:
+                print(f"  ⚠️ Could not post first comment on {post_id}: {res.status_code} {res.text}")
+                return False
+            print(f"  💬 First comment with links posted on {post_id}!")
+            return True
         except Exception as e:
             print(f"  ⚠️ Could not post first comment on {post_id}: {e}")
+            return False
 
-    def post_to_facebook(self, message, image_url=None, link=None):
+    def _append_links_to_post_fallback(self, post_id, original_message, link, aff_link=""):
+        """Fallback if /comments returns 403 (missing pages_manage_engagement): append links to post caption."""
+        links_block = self._build_links_block(link, aff_link)
+        if not links_block:
+            return False
+        try:
+            new_msg = f"{original_message.rstrip()}\n\n{links_block}"
+            res = self.session.post(
+                f"https://graph.facebook.com/v21.0/{post_id}",
+                data={"message": new_msg, "access_token": self.fb_access_token},
+                timeout=20,
+            )
+            if res.ok:
+                print(f"  ✅ Fallback: appended Shopee/review links to post caption on {post_id}")
+                return True
+            print(f"  ⚠️ Fallback caption update failed on {post_id}: {res.status_code} {res.text}")
+        except Exception as e:
+            print(f"  ⚠️ Fallback caption update error on {post_id}: {e}")
+        return False
+
+    def _deliver_post_links(self, post_id, original_message, link, aff_link=""):
+        """Try 1st comment first; if token lacks pages_manage_engagement, fallback-append to caption."""
+        if not post_id or (not link and not aff_link):
+            return
+        ok = self._post_first_comment(post_id, link, aff_link=aff_link)
+        if not ok:
+            self._append_links_to_post_fallback(post_id, original_message, link, aff_link=aff_link)
+
+    def post_to_facebook(self, message, image_url=None, link=None, aff_link=""):
         """Posts to a Facebook Page using Graph API via IPv4 with automatic Feed Link Fallback"""
         print("Posting to Facebook...")
         clean_img_url = self._normalize_image_url(image_url)
@@ -134,8 +179,7 @@ class SocialPoster:
                     photo_id = res_json.get('id')
                     comment_target = res_json.get('post_id') or photo_id
                     print(f"  ✅ Facebook Photo Post Success! ID: {comment_target}")
-                    if link and comment_target:
-                        self._post_first_comment(comment_target, link)
+                    self._deliver_post_links(comment_target, message, link, aff_link=aff_link)
                     return f"Success: {comment_target}"
                 except Exception as e:
                     if os.path.exists(temp_img_path):
@@ -160,6 +204,8 @@ class SocialPoster:
                 response.raise_for_status()
                 post_id = response.json().get('id')
                 print(f"  ✅ Facebook Feed Post Success! ID: {post_id}")
+                if aff_link:
+                    self._post_first_comment(post_id, link, aff_link=aff_link)
                 return f"Success: {post_id}"
             except Exception as e:
                 print("  ⚠️ Facebook Feed with Link Card Error (อาจเป็นเพราะ Scraper ช้า):", e)
@@ -177,8 +223,7 @@ class SocialPoster:
             response.raise_for_status()
             post_id = response.json().get('id')
             print(f"  ✅ Facebook Fast Feed Post Success! ID: {post_id}")
-            if link and post_id:
-                self._post_first_comment(post_id, link)
+            self._deliver_post_links(post_id, message, link, aff_link=aff_link)
             return f"Success: {post_id}"
         except Exception as e:
             print("❌ Facebook Feed Post Error:", e)
