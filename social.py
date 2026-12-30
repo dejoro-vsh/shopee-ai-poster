@@ -101,33 +101,16 @@ class SocialPoster:
             print(f"  ⚠️ Could not post first comment on {post_id}: {e}")
             return False
 
-    def _append_links_to_post_fallback(self, post_id, original_message, link, aff_link=""):
-        """Fallback if /comments returns 403 (missing pages_manage_engagement): append links to post caption."""
-        links_block = self._build_links_block(link, aff_link)
-        if not links_block:
-            return False
-        try:
-            new_msg = f"{original_message.rstrip()}\n\n{links_block}"
-            res = self.session.post(
-                f"https://graph.facebook.com/v21.0/{post_id}",
-                data={"message": new_msg, "access_token": self.fb_access_token},
-                timeout=20,
-            )
-            if res.ok:
-                print(f"  ✅ Fallback: appended Shopee/review links to post caption on {post_id}")
-                return True
-            print(f"  ⚠️ Fallback caption update failed on {post_id}: {res.status_code} {res.text}")
-        except Exception as e:
-            print(f"  ⚠️ Fallback caption update error on {post_id}: {e}")
-        return False
-
     def _deliver_post_links(self, post_id, original_message, link, aff_link=""):
-        """Try 1st comment first; if token lacks pages_manage_engagement, fallback-append to caption."""
+        """Post affiliate + review links strictly as the 1st comment (never bundle into main caption)."""
         if not post_id or (not link and not aff_link):
-            return
+            return False
         ok = self._post_first_comment(post_id, link, aff_link=aff_link)
         if not ok:
-            self._append_links_to_post_fallback(post_id, original_message, link, aff_link=aff_link)
+            print(
+                f"  ⚠️ 1st comment was not posted on {post_id} — add 'pages_manage_engagement' to FB_ACCESS_TOKEN."
+            )
+        return ok
 
     def post_to_facebook(self, message, image_url=None, link=None, aff_link=""):
         """Posts to a Facebook Page using Graph API via IPv4 with automatic Feed Link Fallback"""
