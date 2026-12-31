@@ -397,8 +397,50 @@
             <p class="text-xs text-slate-400">ดึงคลิปที่เรนเดอร์เสร็จจาก Book-Opus มาเก็บเป็น Draft — ถึงเวลาจะโพสต์ Reel + แปะคอมเมนต์แรกลิงก์ตอนก่อนหน้าให้เอง (ไม่ใส่ลิงก์ Shopee)</p>
           </div>
           <div class="flex flex-wrap gap-2">
-            <button onclick="syncBookOpus()" class="px-3 py-1.5 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-xs font-semibold text-white">📥 ดึงคลิปซีรีส์จาก Book-Opus (Draft)</button>
+            <button onclick="toggleProductReelSettings()" class="px-3 py-1.5 rounded-xl bg-amber-600 hover:bg-amber-500 text-xs font-semibold text-white">⚙️ Setting รีวิวสินค้า Auto Reel</button>
+            <button onclick="triggerAutoProductReel(1, 'DRAFT')" class="px-3 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-xs font-semibold text-white">⚡ ปั่นตัวอย่างสินค้า 1 คลิป (Draft)</button>
+            <button onclick="triggerAutoProductReel(2, '')" class="px-3 py-1.5 rounded-xl bg-sky-600 hover:bg-sky-500 text-xs font-semibold text-white">🚀 ปั่นคิว 08:00/16:00 (2 คลิป)</button>
+            <button onclick="syncBookOpus()" class="px-3 py-1.5 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-xs font-semibold text-white">📥 ดึง Book-Opus (Draft)</button>
             <button onclick="loadSchedule()" class="px-3 py-1.5 rounded-xl bg-slate-800 hover:bg-slate-700 border border-slate-700 text-xs text-slate-200">🔄 รีเฟรชคิว</button>
+          </div>
+        </div>
+
+        <div id="productReelSettingsBox" class="hidden bg-slate-950/90 border border-amber-500/30 rounded-xl p-4 space-y-3">
+          <div class="flex items-center justify-between">
+            <h3 class="text-sm font-bold text-amber-300">⚙️ ตั้งค่าสายพาน Auto Product Reel (สไตล์ mr_omron_v3 ไร้ Avatar + BGM + ปก 0.6 วิ)</h3>
+            <label class="flex items-center gap-2 text-xs text-slate-200">
+              <input id="prs-enabled" type="checkbox" class="rounded"> เปิดทำงานอัตโนมัติ (03:00 น. ปั่นล่วงหน้า)
+            </label>
+          </div>
+          <div class="grid grid-cols-2 md:grid-cols-6 gap-2.5 text-xs">
+            <div><label class="text-[11px] text-slate-400">เวลาปล่อย (เช่น 08:00,16:00)</label><input id="prs-times" type="text" class="mt-1 w-full bg-slate-900 border border-slate-700 rounded-lg px-2 py-1.5 text-white"></div>
+            <div><label class="text-[11px] text-slate-400">สต็อกคิวล่วงหน้า (คลิป)</label><input id="prs-buf" type="number" min="1" max="10" class="mt-1 w-full bg-slate-900 border border-slate-700 rounded-lg px-2 py-1.5 text-white"></div>
+            <div><label class="text-[11px] text-slate-400">สถานะเริ่มต้น</label>
+              <select id="prs-status" class="mt-1 w-full bg-slate-900 border border-slate-700 rounded-lg px-2 py-1.5 text-white">
+                <option value="SCHEDULED">SCHEDULED (ปล่อยอัตโนมัติ)</option>
+                <option value="DRAFT">DRAFT (รอตรวจก่อน)</option>
+              </select>
+            </div>
+            <div><label class="text-[11px] text-slate-400">เสียง BGM (%)</label><input id="prs-bgm" type="number" min="0" max="50" class="mt-1 w-full bg-slate-900 border border-slate-700 rounded-lg px-2 py-1.5 text-white"></div>
+            <div><label class="text-[11px] text-slate-400">ราคาต่ำสุด-สูงสุด</label>
+              <div class="flex gap-1 mt-1"><input id="prs-pmin" type="number" class="w-1/2 bg-slate-900 border border-slate-700 rounded-lg px-1.5 py-1.5 text-white"><input id="prs-pmax" type="number" class="w-1/2 bg-slate-900 border border-slate-700 rounded-lg px-1.5 py-1.5 text-white"></div>
+            </div>
+            <div><label class="text-[11px] text-slate-400">ค่าคอมขั้นต่ำ (฿)</label><input id="prs-comm" type="number" class="mt-1 w-full bg-slate-900 border border-slate-700 rounded-lg px-2 py-1.5 text-white"></div>
+          </div>
+          <div class="grid grid-cols-1 md:grid-cols-2 gap-3 text-xs">
+            <div>
+              <label class="text-[11px] text-slate-400">เทมเพลตคอมเมนต์แรก ({short_aff_link} = ลิงก์ซ่อน ID, {review_url} = ลิงก์บทความ)</label>
+              <textarea id="prs-cmt" rows="3" class="mt-1 w-full bg-slate-900 border border-slate-700 rounded-lg p-2 text-white"></textarea>
+            </div>
+            <div class="flex flex-col justify-between gap-2">
+              <div class="flex flex-wrap gap-4 pt-1">
+                <label class="flex items-center gap-1.5 text-slate-300"><input id="prs-article" type="checkbox"> สร้างบทความ SEO บน review.bizxthai.com คู่กัน</label>
+                <label class="flex items-center gap-1.5 text-slate-300"><input id="prs-avatar" type="checkbox"> แสดง Avatar นายรีวิว (ปิด = สไตล์ mr_omron_v3)</label>
+              </div>
+              <div>
+                <button onclick="saveProductReelSettings()" class="px-4 py-2 rounded-lg bg-amber-600 hover:bg-amber-500 text-xs font-semibold text-white">💾 บันทึก Setting รีวิวสินค้า</button>
+              </div>
+            </div>
           </div>
         </div>
 
@@ -1813,9 +1855,14 @@
                 <textarea id="sched-cap-${it.id}" rows="4" class="mt-1 w-full bg-slate-950 border border-slate-700 rounded-lg p-2 text-xs text-slate-200">${esc(it.caption || "")}</textarea>
               </div>
               <div>
-                <label class="text-[11px] text-slate-400">คอมเมนต์แรก (ใส่ {prev_url} เพื่อดึงลิงก์ตอนก่อนหน้า)</label>
+                <label class="text-[11px] text-slate-400">คอมเมนต์แรก ({short_aff_link} / {review_url} หรือ {prev_url})</label>
                 <textarea id="sched-cmt-${it.id}" rows="3" class="mt-1 w-full bg-slate-950 border border-slate-700 rounded-lg p-2 text-xs text-slate-200">${esc(it.first_comment_template || "")}</textarea>
-                <div class="mt-1 text-[11px] text-slate-400">ตัวอย่างคอมเมนต์จริง: <span class="text-sky-300">${esc(it.preview_comment || "(ยังไม่มีลิงก์ตอนก่อนหน้า)")}</span></div>
+                <div class="mt-1 text-[11px] text-slate-400">ตัวอย่างคอมเมนต์จริง: <span class="text-sky-300 whitespace-pre-line">${esc(it.preview_comment || "(ยังไม่มีลิงก์)")}</span></div>
+                ${it.short_aff_link || it.review_url ? `
+                  <div class="mt-1 flex flex-wrap gap-2 text-[11px]">
+                    ${it.short_aff_link ? `<a href="${esc(it.short_aff_link)}" target="_blank" class="text-emerald-400 underline">🛒 ทดสอบลิงก์ซ่อน ID (/go/)</a>` : ""}
+                    ${it.review_url ? `<a href="${esc(it.review_url)}" target="_blank" class="text-amber-300 underline">📖 เปิดบทความบนเว็บ</a>` : ""}
+                  </div>` : ""}
               </div>
             </div>
 
@@ -1892,6 +1939,58 @@
       const res = await api("/api/schedule/sync-bookopus", { method: "POST" });
       toast(`นำเข้า/อัปเดต ${res.imported} ตอนเป็น Draft แล้ว ✅`);
       loadSchedule();
+    }
+
+    async function toggleProductReelSettings() {
+      const box = document.getElementById("productReelSettingsBox");
+      box.classList.toggle("hidden");
+      if (!box.classList.contains("hidden")) {
+        const res = await api("/api/product-reel/settings");
+        const s = res.settings || {};
+        document.getElementById("prs-enabled").checked = !!s.enabled;
+        document.getElementById("prs-times").value = (s.post_times_bkk || ["08:00","16:00"]).join(", ");
+        document.getElementById("prs-buf").value = s.buffer_count ?? 4;
+        document.getElementById("prs-status").value = s.default_schedule_status || "SCHEDULED";
+        document.getElementById("prs-bgm").value = s.bgm_volume_pct ?? 20;
+        document.getElementById("prs-pmin").value = s.min_price ?? 199;
+        document.getElementById("prs-pmax").value = s.max_price ?? 2500;
+        document.getElementById("prs-comm").value = s.min_commission_thb ?? 25;
+        document.getElementById("prs-cmt").value = s.comment_template || "";
+        document.getElementById("prs-article").checked = s.publish_review_article !== false;
+        document.getElementById("prs-avatar").checked = !!s.use_avatar;
+      }
+    }
+
+    async function saveProductReelSettings() {
+      const timesRaw = document.getElementById("prs-times").value.split(",").map(x => x.trim()).filter(Boolean);
+      await api("/api/product-reel/settings", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          enabled: document.getElementById("prs-enabled").checked,
+          post_times_bkk: timesRaw.length ? timesRaw : ["08:00","16:00"],
+          buffer_count: Number(document.getElementById("prs-buf").value || 4),
+          default_schedule_status: document.getElementById("prs-status").value,
+          bgm_volume_pct: Number(document.getElementById("prs-bgm").value || 20),
+          min_price: Number(document.getElementById("prs-pmin").value || 199),
+          max_price: Number(document.getElementById("prs-pmax").value || 2500),
+          min_commission_thb: Number(document.getElementById("prs-comm").value || 25),
+          comment_template: document.getElementById("prs-cmt").value,
+          publish_review_article: document.getElementById("prs-article").checked,
+          use_avatar: document.getElementById("prs-avatar").checked,
+        }),
+      });
+      toast("บันทึก Setting สายพานรีวิวสินค้าแล้ว ✅");
+    }
+
+    async function triggerAutoProductReel(count, statusOverride) {
+      toast(`กำลังสั่งปั่นคลิปรีวิวสินค้า ${count} คลิป...`);
+      const res = await api("/api/product-reel/generate", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ count, status: statusOverride }),
+      });
+      toast(res.message);
     }
 
     checkAuth();

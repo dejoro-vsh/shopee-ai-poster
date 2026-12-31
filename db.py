@@ -117,6 +117,12 @@ def init_db():
                 created_at TEXT DEFAULT CURRENT_TIMESTAMP
             );
 
+            CREATE TABLE IF NOT EXISTS app_settings (
+                key TEXT PRIMARY KEY,
+                value_json TEXT NOT NULL,
+                updated_at TEXT DEFAULT CURRENT_TIMESTAMP
+            );
+
             CREATE TABLE IF NOT EXISTS scheduled_posts (
                 id INTEGER PRIMARY KEY AUTOINCREMENT,
                 source_system TEXT DEFAULT 'bookopus',
@@ -132,6 +138,9 @@ def init_db():
                 first_comment_template TEXT DEFAULT '',
                 prev_post_url TEXT DEFAULT '',
                 affiliate_link TEXT DEFAULT '',
+                item_id TEXT DEFAULT '',
+                blog_slug TEXT DEFAULT '',
+                review_url TEXT DEFAULT '',
                 scheduled_at TEXT DEFAULT '',
                 status TEXT DEFAULT 'DRAFT',
                 fb_video_id TEXT DEFAULT '',
@@ -145,6 +154,15 @@ def init_db():
             CREATE INDEX IF NOT EXISTS idx_sched_due ON scheduled_posts(status, scheduled_at);
             """
         )
+        # Idempotent column migration for existing local_app.db
+        cols = {r[1] for r in conn.execute("PRAGMA table_info(scheduled_posts)").fetchall()}
+        for col_name, col_def in (
+            ("item_id", "TEXT DEFAULT ''"),
+            ("blog_slug", "TEXT DEFAULT ''"),
+            ("review_url", "TEXT DEFAULT ''"),
+        ):
+            if col_name not in cols:
+                conn.execute(f"ALTER TABLE scheduled_posts ADD COLUMN {col_name} {col_def}")
         conn.commit()
     finally:
         conn.close()
@@ -866,6 +884,9 @@ def upsert_scheduled_post(
     first_comment_template: str = "",
     prev_post_url: str = "",
     affiliate_link: str = "",
+    item_id: str = "",
+    blog_slug: str = "",
+    review_url: str = "",
     scheduled_at_bkk: str = "",
     status: str = "DRAFT",
     source_system: str = "bookopus",
@@ -901,7 +922,10 @@ def upsert_scheduled_post(
                         ELSE first_comment_template
                     END,
                     prev_post_url = COALESCE(NULLIF(?, ''), prev_post_url),
-                    affiliate_link = COALESCE(NULLIF(?, ''), affiliate_link)
+                    affiliate_link = COALESCE(NULLIF(?, ''), affiliate_link),
+                    item_id = COALESCE(NULLIF(?, ''), item_id),
+                    blog_slug = COALESCE(NULLIF(?, ''), blog_slug),
+                    review_url = COALESCE(NULLIF(?, ''), review_url)
                 WHERE source_project_id = ?
                 """,
                 (
@@ -916,6 +940,9 @@ def upsert_scheduled_post(
                     first_comment_template,
                     prev_post_url.strip(),
                     affiliate_link.strip(),
+                    str(item_id or "").strip(),
+                    (blog_slug or "").strip(),
+                    (review_url or "").strip(),
                     pid,
                 ),
             )
@@ -926,8 +953,9 @@ def upsert_scheduled_post(
                     source_system, source_project_id, series_key, episode_number, title,
                     book_title, media_type, video_path, cover_path, caption,
                     first_comment_template, prev_post_url, affiliate_link,
+                    item_id, blog_slug, review_url,
                     scheduled_at, status, created_at
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 """,
                 (
                     source_system,
@@ -943,6 +971,9 @@ def upsert_scheduled_post(
                     first_comment_template,
                     prev_post_url.strip(),
                     affiliate_link.strip(),
+                    str(item_id or "").strip(),
+                    (blog_slug or "").strip(),
+                    (review_url or "").strip(),
                     utc_sched,
                     allowed_status,
                     _utc_iso_now(),
@@ -1112,5 +1143,93 @@ def propagate_next_episode_prev_url(series_key: str, current_episode: int, perma
                 (permalink_url.strip(), int(row["id"])),
             )
             conn.commit()
+    finally:
+        conn.close()
+
+
+DEFAULT_PRODUCT_REEL_SETTINGS = {
+    "enabled": True,
+    "post_times_bkk": ["08:00", "16:00"],
+    "buffer_count": 4,
+    "default_schedule_status": "SCHEDULED",
+    "min_price": 199.0,
+    "max_price": 2500.0,
+    "min_sold": 100,
+    "min_rating": 4.75,
+    "min_commission_thb": 25.0,
+    "bgm_volume_pct": 20,
+    "cover_slate_sec": 0.6,
+    "use_avatar": False,
+    "voice_id": "bcdIY58WBBzAMmef52NW",
+    "publish_review_article": True,
+    "comment_template": "🛒 พิกัดเช็กราคา & ส่วนลดบน Shopee:\n{short_aff_link}\n\n📖 อ่านรีวิวฉบับเต็ม (จุดเด่น/ข้อสังเกต):\n{review_url}",
+    "priority_item_ids": [],
+}
+
+
+def get_product_reel_settings() -> dict:
+    import json
+
+    init_db()
+    out = dict(DEFAULT_PRODUCT_REEL_SETTINGS)
+    conn = get_db_connection()
+    try:
+        row = conn.execute(
+            "SELECT value_json FROM app_settings WHERE key = 'product_reel_settings'"
+        ).fetchone()
+        if row and row[0]:
+            loaded = json.loads(row[0])
+            if isinstance(loaded, dict):
+                out.update(loaded)
+    except Exception:
+        pass
+    finally:
+        conn.close()
+    return out
+
+
+def save_product_reel_settings(patch: dict) -> dict:
+    import json
+
+    cur = get_product_reel_settings()
+    for k, v in (patch or {}).items():
+        if k in DEFAULT_PRODUCT_REEL_SETTINGS:
+            cur[k] = v
+    init_db()
+    conn = get_db_connection()
+    try:
+        conn.execute(
+            """
+            INSERT INTO app_settings (key, value_json, updated_at)
+            VALUES ('product_reel_settings', ?, ?)
+            ON CONFLICT(key) DO UPDATE SET
+                value_json = excluded.value_json,
+                updated_at = excluded.updated_at
+            """,
+            (json.dumps(cur, ensure_ascii=False), _utc_iso_now()),
+        )
+        conn.commit()
+    finally:
+        conn.close()
+    return cur
+
+
+def enqueue_priority_reel_item(item_id: str) -> dict:
+    iid = str(item_id or "").strip()
+    cur = get_product_reel_settings()
+    q = [str(x).strip() for x in (cur.get("priority_item_ids") or []) if str(x).strip()]
+    if iid and iid not in q:
+        q.append(iid)
+    return save_product_reel_settings({"priority_item_ids": q})
+
+
+def get_scheduled_item_ids() -> set:
+    init_db()
+    conn = get_db_connection()
+    try:
+        rows = conn.execute(
+            "SELECT item_id FROM scheduled_posts WHERE item_id IS NOT NULL AND item_id != ''"
+        ).fetchall()
+        return {str(r[0]).strip() for r in rows if r[0]}
     finally:
         conn.close()

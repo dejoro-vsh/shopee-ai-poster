@@ -27,8 +27,10 @@ from db import (
     add_roi_entry,
     delete_roi_entry,
     delete_scheduled_post,
+    enqueue_priority_reel_item,
     get_db_connection,
     get_product_by_item_id,
+    get_product_reel_settings,
     get_recent_posted,
     get_scheduled_post,
     get_tracked_ads,
@@ -37,10 +39,11 @@ from db import (
     list_scheduled_posts,
     lookup_review_status,
     mark_as_posted,
+    save_product_reel_settings,
     update_scheduled_post,
     upsert_scheduled_post,
 )
-from reel_scheduler import publish_scheduled_item, render_first_comment
+from reel_scheduler import publish_scheduled_item, render_first_comment, resolve_masked_short_aff_link
 from find_ad_winners import (
     RapidShopeeClient,
     _parse_float,
@@ -198,6 +201,12 @@ class ScheduleBatchRequest(BaseModel):
     interval_hours: int = 24
     ep1_url: str = ""
     auto_activate: bool = False
+
+
+class ProductReelGenRequest(BaseModel):
+    item_id: str = ""
+    count: int = 1
+    status: str = "DRAFT"
 
 
 def _extract_action(actions: list, types: tuple) -> int:
@@ -1954,10 +1963,12 @@ def api_schedule_list(request: Request, series_key: str = ""):
     for it in items:
         it["has_video"] = bool(it.get("video_path") and os.path.exists(it["video_path"]))
         it["has_cover"] = bool(it.get("cover_path") and os.path.exists(it["cover_path"]))
+        it["short_aff_link"] = resolve_masked_short_aff_link(it)
         it["preview_comment"] = render_first_comment(
             it.get("first_comment_template") or "",
             prev_url=it.get("effective_prev_url") or "",
             episode_number=int(it.get("episode_number") or 1),
+            item=it,
         )
     series_list = sorted({(it.get("series_key") or "").strip() for it in items if (it.get("series_key") or "").strip()})
     return {"ok": True, "items": items, "series": series_list}
@@ -2128,3 +2139,51 @@ def api_schedule_sync_bookopus(request: Request):
         imported += 1
 
     return {"ok": True, "imported": imported}
+
+
+@app.get("/api/product-reel/settings")
+def api_product_reel_settings_get(request: Request):
+    _require_auth(request)
+    return {"ok": True, "settings": get_product_reel_settings()}
+
+
+@app.post("/api/product-reel/settings")
+def api_product_reel_settings_save(request: Request, payload: dict):
+    _require_auth(request)
+    return {"ok": True, "settings": save_product_reel_settings(payload)}
+
+
+@app.post("/api/product-reel/priority")
+def api_product_reel_priority(request: Request, item_id: str = ""):
+    _require_auth(request)
+    if not item_id.strip():
+        raise HTTPException(status_code=400, detail="Missing item_id")
+    return {"ok": True, "settings": enqueue_priority_reel_item(item_id.strip())}
+
+
+@app.post("/api/product-reel/generate")
+def api_product_reel_generate(request: Request, payload: ProductReelGenRequest):
+    _require_auth(request)
+    py_venv = os.getenv("UNCLE_VENV_PYTHON", "/Users/mac/UncleSuperApp/venv/bin/python")
+    script_p = os.path.join(BASE_DIR, "auto_product_reel.py")
+    if not os.path.exists(py_venv) or not os.path.exists(script_p):
+        raise HTTPException(status_code=500, detail="Missing UncleSuperApp venv or auto_product_reel.py")
+    cmd = [py_venv, script_p]
+    if payload.item_id.strip():
+        cmd.extend(["--item-id", payload.item_id.strip()])
+    else:
+        cmd.extend(["--count", str(max(1, min(6, int(payload.count or 1))))])
+    if payload.status in ("DRAFT", "SCHEDULED"):
+        cmd.extend(["--status", payload.status])
+    log_p = os.path.join(BASE_DIR, "product_reel.log")
+    subprocess.Popen(
+        cmd,
+        cwd=BASE_DIR,
+        stdout=open(log_p, "a", encoding="utf-8"),
+        stderr=subprocess.STDOUT,
+        start_new_session=True,
+    )
+    return {
+        "ok": True,
+        "message": "สั่งปั่นคลิปรีวิวสินค้าในพื้นหลังแล้ว (ใช้เวลา ~2-3 นาที/คลิป) รอกดรีเฟรชคิวได้เลยครับ",
+    }
