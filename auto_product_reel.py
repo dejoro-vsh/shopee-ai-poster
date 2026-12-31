@@ -323,6 +323,7 @@ def fetch_gallery_and_reviews(prod: dict) -> dict:
     gallery: list[str] = []
     if prod.get("image_url"):
         gallery.append(_normalize_img(prod["image_url"]))
+    var_images: list[str] = []
     buyer_photos: list[str] = []
     pros: list[str] = []
     cons: list[str] = []
@@ -348,8 +349,8 @@ def fetch_gallery_and_reviews(prod: dict) -> dict:
                     for opt in (var.get("options") or []):
                         if isinstance(opt, dict) and opt.get("image"):
                             u = _normalize_img(str(opt["image"]))
-                            if u and u not in gallery:
-                                gallery.append(u)
+                            if u and u not in var_images and u not in gallery:
+                                var_images.append(u)
         except Exception as e:
             print(f"⚠️ RapidAPI product detail warning: {e}", flush=True)
 
@@ -392,6 +393,7 @@ def fetch_gallery_and_reviews(prod: dict) -> dict:
         "title": title,
         "description": description,
         "shop_name": shop_name,
+        "var_images": var_images[:3],
         "gallery": gallery[:8],
         "buyer_photos": buyer_photos[:3],
         "pros": pros[:5],
@@ -502,7 +504,12 @@ def generate_single_product_reel(
     all_downloaded: list[Path] = []
     all_shot_meta: dict[str, dict[str, Any]] = {}
 
-    for idx, img_u in enumerate(enriched["gallery"][:7], start=1):
+    for idx, var_u in enumerate(enriched.get("var_images") or [], start=1):
+        out_p = p_dir / f"source_var_{idx}.jpg"
+        if mr_sb.download_product_image(var_u, out_p):
+            all_downloaded.append(out_p)
+            all_shot_meta[out_p.name] = {"path": str(out_p), "type": "image", "is_real": False}
+    for idx, img_u in enumerate(enriched["gallery"][:6], start=1):
         out_p = p_dir / f"source_gal_{idx}.jpg"
         if mr_sb.download_product_image(img_u, out_p):
             all_downloaded.append(out_p)
