@@ -49,14 +49,63 @@ import django
 
 django.setup()
 
+import urllib.parse
+
 import db
-from custom_link_generator import generate_affiliate_link
-from find_ad_winners import RapidShopeeClient
 from local_catalog import LOCAL_DB_PATH
 from motionreview import queue_service as mr_queue, renderer as mr_renderer, storyboard_service as mr_sb, tts_service as mr_tts
 from videotools import bgm_engine, cover_svg_engine, hyperframes_engine
 
 _BKK_TZ = timezone(timedelta(hours=7))
+
+
+def _generate_affiliate_link(product_url: str, sub_id: str = "reel-auto") -> tuple[str, str]:
+    aff_id = (os.getenv("SHOPEE_AFFILIATE_ID") or "15351730428").strip()
+    clean_target = (product_url or "").split("?")[0]
+    m1 = re.search(r"product/(\d+)/(\d+)", clean_target)
+    if m1:
+        clean_target = f"https://shopee.co.th/product/{m1.group(1)}/{m1.group(2)}"
+    encoded = urllib.parse.quote(clean_target, safe="")
+    clean_sub = re.sub(r"[^a-zA-Z0-9-]", "-", str(sub_id)).strip("-")
+    aff_url = f"https://s.shopee.co.th/an_redir?origin_link={encoded}?&affiliate_id={aff_id}"
+    if clean_sub:
+        aff_url += f"&sub_id={clean_sub}"
+    return aff_url, clean_target
+
+
+class _RapidClient:
+    def __init__(self):
+        self.api_key = (os.getenv("RAPIDAPI_KEY") or "").strip()
+        self.host = (os.getenv("RAPIDAPI_HOST") or "best-shopee-scraper-free-1000-calls.p.rapidapi.com").strip()
+        self.cache_dir = POSTER_DIR / ".cache"
+
+    def _get(self, path: str, params: dict, cache_name: str) -> dict:
+        self.cache_dir.mkdir(parents=True, exist_ok=True)
+        safe = re.sub(r"[^a-zA-Z0-9_-]", "_", f"{cache_name}_th")
+        cpath = self.cache_dir / f"{safe}.json"
+        if cpath.exists() and (time.time() - cpath.stat().st_mtime) < 48 * 3600:
+            return json.loads(cpath.read_text(encoding="utf-8"))
+        if not self.api_key:
+            return {}
+        res = requests.get(
+            f"https://{self.host}{path}",
+            headers={"x-rapidapi-host": self.host, "x-rapidapi-key": self.api_key},
+            params=params,
+            timeout=30,
+        )
+        res.raise_for_status()
+        data = res.json()
+        cpath.write_text(json.dumps(data, ensure_ascii=False), encoding="utf-8")
+        return data
+
+    def get_product_details(self, url: str) -> dict:
+        m = re.search(r"product/(\d+)/(\d+)", url)
+        cid = f"detail_{m.group(1)}_{m.group(2)}" if m else f"detail_{hashlib.md5(url.encode()).hexdigest()[:10]}"
+        return self._get("/products/details", {"url": url, "country": "th"}, cid)
+
+    def get_shop_reviews(self, shop_id: str) -> list[dict]:
+        data = self._get("/shops/reviews", {"shop_id": str(shop_id), "country": "th"}, f"reviews_{shop_id}")
+        return data.get("results") or []
 
 
 def _gemini_seo_article(prod: dict, pros: list[str], cons: list[str]) -> dict:
@@ -208,10 +257,10 @@ def fetch_gallery_and_reviews(prod: dict) -> dict:
     title = prod.get("title") or ""
     shop_name = prod.get("shop_name") or ""
 
-    client = RapidShopeeClient(cache_hours=48.0)
+    client = _RapidClient()
     if client.api_key and target_url:
         try:
-            detail = client.get_product_details(target_url, country="th")
+            detail = client.get_product_details(target_url)
             if isinstance(detail, dict):
                 title = detail.get("name") or title
                 description = detail.get("description") or description
@@ -233,7 +282,7 @@ def fetch_gallery_and_reviews(prod: dict) -> dict:
 
         if shop_id:
             try:
-                reviews = client.get_shop_reviews(shop_id, country="th")
+                reviews = client.get_shop_reviews(shop_id)
                 for rv in reviews:
                     if not isinstance(rv, dict):
                         continue
@@ -333,7 +382,7 @@ def generate_single_product_reel(
     if stored_aff.startswith("https://s.shopee.co.th/") and "an_redir" not in stored_aff:
         aff_link = stored_aff
     else:
-        aff_link, _ = generate_affiliate_link(clean_product_url, sub_id=f"reel-{iid}")
+        aff_link, _ = _generate_affiliate_link(clean_product_url, sub_id=f"reel-{iid}")
 
     # 1. Generate & publish SEO Blog article on review.bizxthai.com (enables clean /go/<slug> mask!)
     seo = _gemini_seo_article(prod, enriched["pros"], enriched["cons"])
