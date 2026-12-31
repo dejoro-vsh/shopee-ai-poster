@@ -424,6 +424,113 @@ def _next_open_slots_bkk(post_times: list[str], existing_utc: set[str], needed: 
     return slots
 
 
+def _synthesize_and_mix(
+    p_dir: Path,
+    proj_id: str,
+    scenes: list[dict[str, Any]],
+    voice_id: str,
+    bgm_pct: float = 20.0,
+    continuous: bool = True,
+    model_id: str = "eleven_v4",
+) -> tuple[Path, dict[str, Any]]:
+    tts_dir = p_dir / "_tts_reel"
+    raw_voice = p_dir / "voice_reel.mp3"
+    tts_res = mr_tts.synthesize_emotional_storyboard(
+        scenes=scenes,
+        work_dir=tts_dir,
+        out_audio_path=raw_voice,
+        goal="organic",
+        voice_preset="auto_storyboard",
+        voice_id=voice_id,
+        continuous=continuous,
+        model_id=model_id,
+    )
+    shutil.rmtree(tts_dir, ignore_errors=True)
+
+    mixed_voice = p_dir / "voice_reel_bgm.mp3"
+    audio_for_render = raw_voice
+    if bgm_pct > 0:
+        try:
+            audio_for_render = bgm_engine.mix_bgm_under_voice(
+                voice_path=raw_voice,
+                out_path=mixed_voice,
+                bgm_volume=bgm_pct / 100.0,
+                target_dur=tts_res["total_duration"],
+                seed_key=proj_id,
+            )
+        except Exception as exc:
+            print(f"⚠️ BGM mix warning: {exc}", flush=True)
+
+    t_map = {int(t["scene"]): t for t in tts_res.get("timings") or []}
+    for sc in scenes:
+        tm = t_map.get(int(sc.get("scene") or 0))
+        if tm:
+            sc["start_sec"] = tm["start_sec"]
+            sc["end_sec"] = tm["end_sec"]
+            sc["emotion_label"] = tm.get("emotion_label") or sc.get("emotion_label", "")
+            sc["model_used"] = tm.get("model_used") or sc.get("model_used", "")
+    return audio_for_render, tts_res
+
+
+def _build_generation_recipe(
+    sb_reel: dict[str, Any],
+    voice_id: str,
+    use_avatar: bool,
+    bgm_pct: float,
+    slate_sec: float,
+    effect_preset: str,
+    tts_meta: dict[str, Any] | None = None,
+) -> dict[str, Any]:
+    voice_name = voice_id
+    try:
+        from motionreview.review_spec import VOICE_OPTIONS
+        for vo in VOICE_OPTIONS:
+            if vo.get("id") == voice_id:
+                voice_name = vo.get("name") or voice_id
+                break
+    except Exception:
+        pass
+
+    meta = tts_meta or {}
+    tts_mode = str(meta.get("tts_mode") or (sb_reel.get("tts_mode") or "single_pass_with_timestamps"))
+    tts_model = str(meta.get("model_id") or "eleven_v4")
+    if "per_scene" in tts_mode:
+        tts_label = f"ElevenLabs {tts_model} • แยก Scene (Per-Scene Stitch)"
+    else:
+        tts_label = f"ElevenLabs {tts_model} • Single-Pass ต่อเนื่อง (/with-timestamps)"
+
+    scenes_script = [
+        {
+            "scene": int(sc.get("scene") or (idx + 1)),
+            "tab_label": str(sc.get("tab_label") or ""),
+            "sticky_note": str(sc.get("sticky_note") or ""),
+            "voiceover_th": str(sc.get("voiceover_th") or ""),
+            "start_sec": sc.get("start_sec"),
+            "end_sec": sc.get("end_sec"),
+            "emotion_label": str(sc.get("emotion_label") or ""),
+            "model_used": str(sc.get("model_used") or tts_model),
+        }
+        for idx, sc in enumerate(sb_reel.get("scenes") or [])
+    ]
+    return {
+        "tts_mode": tts_mode,
+        "tts_label": tts_label,
+        "tts_model": tts_model,
+        "voice_id": voice_id,
+        "voice_name": voice_name,
+        "voice_settings": meta.get("voice_settings") or {"stability": 0.48, "similarity_boost": 0.78, "style": 0.22},
+        "bgm_volume_pct": bgm_pct,
+        "script_model": str(sb_reel.get("model_used") or "OpenRouter / Gemini Storyboard"),
+        "reel_format": str(sb_reel.get("reel_format") or "unbox_tutorial"),
+        "duration_mode": str(sb_reel.get("duration_mode") or "short_15_25"),
+        "visual_style": f"{sb_reel.get('style') or 'nu_hyperframe'} ({'Avatar' if use_avatar else 'No-Avatar'})",
+        "effect_preset": effect_preset or "studio_3d",
+        "cover_slate_sec": slate_sec,
+        "spoken_text": str(meta.get("spoken_text") or ", ".join(s["voiceover_th"] for s in scenes_script)),
+        "scenes": scenes_script,
+    }
+
+
 def generate_single_product_reel(
     item_id: str = "",
     status_override: str = "",
@@ -562,42 +669,16 @@ def generate_single_product_reel(
         api_key=os.getenv("OPENROUTER_API_KEY", ""),
     )
 
-    # 3. Synthesize emotional TTS + mix BGM 20%
-    tts_dir = p_dir / "_tts_reel"
-    raw_voice = p_dir / "voice_reel.mp3"
-    tts_res = mr_tts.synthesize_emotional_storyboard(
-        scenes=sb_reel["scenes"],
-        work_dir=tts_dir,
-        out_audio_path=raw_voice,
-        goal="organic",
-        voice_preset="auto_storyboard",
-        voice_id=voice_id,
-    )
-    shutil.rmtree(tts_dir, ignore_errors=True)
-
+    # 3. Synthesize continuous single-pass eleven_v4 TTS + mix BGM 20%
     bgm_pct = float(settings.get("bgm_volume_pct") or 20)
-    mixed_voice = p_dir / "voice_reel_bgm.mp3"
-    audio_for_render = raw_voice
-    if bgm_pct > 0:
-        try:
-            audio_for_render = bgm_engine.mix_bgm_under_voice(
-                voice_path=raw_voice,
-                out_path=mixed_voice,
-                bgm_volume=bgm_pct / 100.0,
-                target_dur=tts_res["total_duration"],
-                seed_key=proj_id,
-            )
-        except Exception as exc:
-            print(f"⚠️ BGM mix warning: {exc}", flush=True)
-
-    t_map = {int(t["scene"]): t for t in tts_res.get("timings") or []}
-    for sc in sb_reel["scenes"]:
-        tm = t_map.get(int(sc.get("scene") or 0))
-        if tm:
-            sc["start_sec"] = tm["start_sec"]
-            sc["end_sec"] = tm["end_sec"]
-            sc["emotion_label"] = tm["emotion_label"]
-            sc["model_used"] = tm["model_used"]
+    audio_for_render, tts_res = _synthesize_and_mix(
+        p_dir=p_dir,
+        proj_id=proj_id,
+        scenes=sb_reel["scenes"],
+        voice_id=voice_id,
+        bgm_pct=bgm_pct,
+        continuous=True,
+    )
     sb_reel["total_duration"] = tts_res["total_duration"]
 
     # 4. Render mr_omron_v3 No-Avatar MP4 + Cover 9:16
@@ -660,7 +741,16 @@ def generate_single_product_reel(
         source_system="motionreview_auto",
     )
 
-    # Persist state so Post-Check Image Editor can fast re-render using existing audio/BGM
+    # Persist state + complete Generation Recipe so user can inspect AI choices & re-dub/re-render anytime
+    recipe = _build_generation_recipe(
+        sb_reel=sb_reel,
+        voice_id=voice_id,
+        use_avatar=use_avatar,
+        bgm_pct=bgm_pct,
+        slate_sec=slate_sec,
+        effect_preset="studio_3d",
+        tts_meta=tts_res,
+    )
     state_payload = {
         "proj_id": proj_id,
         "prod": prod,
@@ -679,6 +769,7 @@ def generate_single_product_reel(
         "excluded_sources": [p.name for p in excluded_imgs],
         "all_sources": [p.name for p in all_downloaded],
         "effect_preset": "studio_3d",
+        "generation_recipe": recipe,
     }
     (p_dir / "reel_state.json").write_text(json.dumps(state_payload, ensure_ascii=False, indent=2), encoding="utf-8")
 
@@ -717,8 +808,12 @@ def rerender_product_reel(
     hero_source: str = "",
     active_sources: list[str] | None = None,
     effect_preset: str = "studio_3d",
+    redub_voice: bool = False,
+    script_overrides: list[str] | None = None,
+    voice_id_override: str = "",
+    continuous_tts: bool = True,
 ) -> dict:
-    """Fast re-render keeping existing TTS+BGM audio & scripts while swapping hero/scene images."""
+    """Re-renders clip keeping audio (or optionally re-dubbing via eleven_v4 Single-Pass) while swapping hero/scene images."""
     sched = db.get_scheduled_post(int(sched_item_id))
     if not sched:
         return {"ok": False, "error": f"Scheduled post {sched_item_id} not found"}
@@ -737,10 +832,10 @@ def rerender_product_reel(
 
     audio_name = state.get("audio_file") or ("voice_reel_bgm.mp3" if (p_dir / "voice_reel_bgm.mp3").exists() else "voice_reel.mp3")
     audio_path = p_dir / audio_name
-    if not audio_path.exists():
+    if not audio_path.exists() and not redub_voice:
         return {"ok": False, "error": f"Audio file not found for fast re-render: {audio_path}"}
 
-    total_duration = float(state.get("total_duration") or _probe_audio_duration_sec(audio_path))
+    total_duration = float(state.get("total_duration") or (_probe_audio_duration_sec(audio_path) if audio_path.exists() else 22.0))
     iid = str(sched.get("item_id") or (state.get("prod") or {}).get("item_id") or "")
     db_prod = db.get_product_by_item_id(iid) if iid else None
     prod = state.get("prod") or db_prod or {
@@ -792,9 +887,13 @@ def rerender_product_reel(
     ]
 
     use_avatar = bool(state.get("use_avatar", settings.get("use_avatar", False)))
-    voice_id = str(state.get("voice_id") or settings.get("voice_id") or "bcdIY58WBBzAMmef52NW").strip()
+    voice_id = str(voice_id_override or state.get("voice_id") or settings.get("voice_id") or "bcdIY58WBBzAMmef52NW").strip()
+    bgm_pct = float(settings.get("bgm_volume_pct") or 20)
+    slate_sec = float(settings.get("cover_slate_sec") or 0.6)
     sb_reel = state.get("sb_reel")
     timings = state.get("timings")
+    tts_meta = None
+
     if not sb_reel or not timings:
         sb_reel = mr_sb.generate_product_review_storyboard(
             product={
@@ -830,6 +929,25 @@ def rerender_product_reel(
         if sched.get("title"):
             sb_reel["title"] = sched["title"]
 
+    if script_overrides:
+        for idx, txt in enumerate(script_overrides):
+            if idx < len(sb_reel.get("scenes") or []) and str(txt).strip():
+                sb_reel["scenes"][idx]["voiceover_th"] = str(txt).strip()
+
+    if redub_voice:
+        audio_path, tts_meta = _synthesize_and_mix(
+            p_dir=p_dir,
+            proj_id=proj_id or f"reel_{sched_item_id}",
+            scenes=sb_reel["scenes"],
+            voice_id=voice_id,
+            bgm_pct=bgm_pct,
+            continuous=continuous_tts,
+            model_id="eleven_v4",
+        )
+        timings = tts_meta["timings"]
+        total_duration = float(tts_meta["total_duration"])
+        sb_reel["total_duration"] = total_duration
+
     ren_res = mr_renderer.render_motion_review_video_and_covers(
         project_dir=p_dir,
         storyboard=sb_reel,
@@ -853,7 +971,6 @@ def rerender_product_reel(
 
     vid_path = p_dir / "video_reel.mp4"
     cov_path = p_dir / (ren_res.get("cover_9x16") or "cover_9x16.jpg")
-    slate_sec = float(settings.get("cover_slate_sec") or 0.6)
     if slate_sec > 0 and cov_path.exists():
         cover_svg_engine.prepend_cover_slate_to_mp4(cov_path, vid_path, vid_path, duration_sec=slate_sec)
 
@@ -870,6 +987,15 @@ def rerender_product_reel(
         },
     )
 
+    recipe = _build_generation_recipe(
+        sb_reel=sb_reel,
+        voice_id=voice_id,
+        use_avatar=use_avatar,
+        bgm_pct=bgm_pct,
+        slate_sec=slate_sec,
+        effect_preset=effect_preset or "studio_3d",
+        tts_meta=tts_meta or state.get("generation_recipe"),
+    )
     state.update({
         "proj_id": proj_id,
         "prod": prod,
@@ -884,6 +1010,7 @@ def rerender_product_reel(
         "active_sources": chosen_active,
         "all_sources": [p.name for p in disk_imgs],
         "effect_preset": effect_preset or "studio_3d",
+        "generation_recipe": recipe,
     })
     state_file.write_text(json.dumps(state, ensure_ascii=False, indent=2), encoding="utf-8")
 
@@ -894,6 +1021,7 @@ def rerender_product_reel(
         "hero_source": chosen_hero,
         "active_sources": chosen_active,
         "keyframes": sorted([p.name for p in p_dir.glob("keyframe_*.jpg")]),
+        "generation_recipe": recipe,
     }
 
 
@@ -928,11 +1056,27 @@ if __name__ == "__main__":
     parser.add_argument("--hero-source", default="", help="Source filename inside project_dir to promote as hero cutout")
     parser.add_argument("--active-sources-json", default="", help="JSON array of active source filenames inside project_dir")
     parser.add_argument("--preset", default="studio_3d", help="Visual effect preset")
+    parser.add_argument("--redub", action="store_true", help="Re-synthesize voiceover in single-pass eleven_v4 before rendering")
+    parser.add_argument("--voice-id", default="", help="Override ElevenLabs voice_id when redubbing")
+    parser.add_argument("--script-json", default="", help="JSON array of per-scene voiceover_th overrides")
     args = parser.parse_args()
 
     if args.rerender_id > 0:
         act_list = json.loads(args.active_sources_json) if args.active_sources_json.strip() else None
-        print(json.dumps(rerender_product_reel(args.rerender_id, hero_source=args.hero_source, active_sources=act_list, effect_preset=args.preset), ensure_ascii=False, indent=2))
+        scr_list = json.loads(args.script_json) if args.script_json.strip() else None
+        print(json.dumps(
+            rerender_product_reel(
+                args.rerender_id,
+                hero_source=args.hero_source,
+                active_sources=act_list,
+                effect_preset=args.preset,
+                redub_voice=bool(args.redub),
+                script_overrides=scr_list,
+                voice_id_override=args.voice_id,
+            ),
+            ensure_ascii=False,
+            indent=2,
+        ))
     elif args.item_id:
         print(json.dumps(generate_single_product_reel(item_id=args.item_id, status_override=args.status or "DRAFT"), ensure_ascii=False, indent=2))
     else:

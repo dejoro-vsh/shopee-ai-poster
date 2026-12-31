@@ -1956,6 +1956,73 @@ async def api_schedule_upload(
     return {"ok": True, "item": item}
 
 
+def _extract_recipe_summary(it: dict, pdir: str = "") -> dict:
+    if pdir and os.path.isdir(pdir):
+        state_file = os.path.join(pdir, "reel_state.json")
+        if os.path.isfile(state_file):
+            try:
+                with open(state_file, "r", encoding="utf-8") as f:
+                    st = json.load(f)
+                if isinstance(st.get("generation_recipe"), dict):
+                    return st["generation_recipe"]
+            except Exception:
+                pass
+        proj_file = os.path.join(pdir, "project.json")
+        if os.path.isfile(proj_file):
+            try:
+                with open(proj_file, "r", encoding="utf-8") as f:
+                    pj = json.load(f)
+                vd = pj.get("v_data") or {}
+                beats = vd.get("beats") or pj.get("beats") or []
+                return {
+                    "tts_mode": "single_pass_bookopus",
+                    "tts_label": "ElevenLabs eleven_v4 • Single-Pass ต่อเนื่อง",
+                    "tts_model": "eleven_v4",
+                    "voice_id": pj.get("voice_id") or "bcdIY58WBBzAMmef52NW",
+                    "voice_name": "Zie — หนุ่มไทยสายเทค/รีวิว",
+                    "voice_settings": {"stability": 0.50, "similarity_boost": 0.78},
+                    "bgm_volume_pct": pj.get("bgm_volume_pct") or 20,
+                    "script_model": pj.get("script_model") or "Book-Opus Script",
+                    "reel_format": pj.get("book_style") or "bookopus",
+                    "duration_mode": "bookopus",
+                    "visual_style": f"{pj.get('style') or 'nu_hyperframe'} ({'Avatar นายรีวิว' if pj.get('use_avatar', True) else 'No-Avatar'})",
+                    "effect_preset": "bookopus_3d",
+                    "cover_slate_sec": 0.0,
+                    "spoken_text": vd.get("full_narration") or "",
+                    "scenes": [
+                        {
+                            "scene": int(b.get("beat_number") or (i + 1)),
+                            "tab_label": str(b.get("localized_name_th") or b.get("name") or ""),
+                            "voiceover_th": str(b.get("narration_th") or b.get("narration") or ""),
+                            "start_sec": b.get("start_sec"),
+                            "end_sec": b.get("end_sec"),
+                        }
+                        for i, b in enumerate(beats)
+                    ],
+                }
+            except Exception:
+                pass
+    if (it.get("series_key") or "") == "product-auto-reel":
+        return {
+            "tts_mode": "per_scene_legacy",
+            "tts_label": "ElevenLabs eleven_v4 • แยก Scene (รุ่นก่อน — กดพากย์ใหม่เป็น Single-Pass ได้)",
+            "tts_model": "eleven_v4",
+            "voice_id": "bcdIY58WBBzAMmef52NW",
+            "voice_name": "Zie — หนุ่มไทยสายเทค/รีวิว",
+            "voice_settings": {"stability": "0.38->0.52 (แยกฉาก)", "similarity_boost": 0.78, "style": "0.14->0.28"},
+            "bgm_volume_pct": 20,
+            "script_model": "OpenRouter / Gemini Storyboard",
+            "reel_format": "unbox_tutorial / honest_pros_cons",
+            "duration_mode": "short_15_25",
+            "visual_style": "nu_hyperframe (No-Avatar)",
+            "effect_preset": "studio_3d",
+            "cover_slate_sec": 0.6,
+            "spoken_text": "",
+            "scenes": [],
+        }
+    return {}
+
+
 @app.get("/api/schedule/list")
 def api_schedule_list(request: Request, series_key: str = ""):
     _require_auth(request)
@@ -1967,6 +2034,8 @@ def api_schedule_list(request: Request, series_key: str = ""):
             (it.get("series_key") or "") == "product-auto-reel"
             or "motionreview" in (it.get("video_path") or "").lower()
         )
+        pdir = _resolve_schedule_project_dir(it)
+        it["recipe"] = _extract_recipe_summary(it, pdir)
         it["short_aff_link"] = resolve_masked_short_aff_link(it)
         it["preview_comment"] = render_first_comment(
             it.get("first_comment_template") or "",
@@ -2070,6 +2139,7 @@ def api_schedule_assets(request: Request, item_id: int):
         "hero_source": hero_src,
         "hero_cutout_url": hero_cut_url,
         "effect_preset": state.get("effect_preset") or "studio_3d",
+        "generation_recipe": _extract_recipe_summary(it, pdir),
         "images": images_meta,
         "keyframes": keyframes,
     }
@@ -2082,6 +2152,9 @@ async def api_schedule_rerender(
     hero_source: str = Form(""),
     active_sources_json: str = Form(""),
     effect_preset: str = Form("studio_3d"),
+    redub_voice: str = Form("0"),
+    voice_id: str = Form(""),
+    script_json: str = Form(""),
     hero_file: UploadFile = File(None),
     scene_files: List[UploadFile] = File(None),
 ):
@@ -2134,6 +2207,12 @@ async def api_schedule_rerender(
         cmd.extend(["--hero-source", final_hero])
     if active_list:
         cmd.extend(["--active-sources-json", json.dumps(active_list, ensure_ascii=False)])
+    if str(redub_voice).strip().lower() in ("1", "true", "yes", "on"):
+        cmd.append("--redub")
+    if voice_id.strip():
+        cmd.extend(["--voice-id", voice_id.strip()])
+    if script_json.strip():
+        cmd.extend(["--script-json", script_json.strip()])
 
     proc = subprocess.run(cmd, cwd=BASE_DIR, capture_output=True, text=True, timeout=240)
     if proc.returncode != 0:

@@ -1828,6 +1828,15 @@
               </div>
               ${it.fb_permalink_url ? `<a href="${esc(it.fb_permalink_url)}" target="_blank" class="text-xs px-3 py-1 rounded-lg bg-emerald-600/20 text-emerald-300 border border-emerald-500/40">🔗 เปิดดู Reel บน FB</a>` : ""}
             </div>
+            ${it.recipe && it.recipe.tts_label ? `
+              <div class="flex flex-wrap items-center gap-1.5 text-[11px] text-slate-300 bg-slate-950/70 border border-slate-800 rounded-lg px-2.5 py-1.5">
+                <span class="text-fuchsia-300 font-semibold">🧬 สูตร Gen:</span>
+                <span class="px-1.5 py-0.5 rounded bg-violet-950/60 border border-violet-500/30 text-violet-200">${esc(it.recipe.tts_label)}</span>
+                <span class="px-1.5 py-0.5 rounded bg-sky-950/60 border border-sky-500/30 text-sky-200">🎙️ ${esc(it.recipe.voice_name || it.recipe.voice_id || "Zie")}</span>
+                <span class="px-1.5 py-0.5 rounded bg-slate-900 border border-slate-700 text-slate-300">🎞️ ${esc(it.recipe.visual_style || "nu_hyperframe")}</span>
+                <span class="px-1.5 py-0.5 rounded bg-slate-900 border border-slate-700 text-amber-200">📝 ${esc(it.recipe.reel_format || "-")}</span>
+                <span class="px-1.5 py-0.5 rounded bg-slate-900 border border-slate-700 text-emerald-200">🎵 BGM ${esc(it.recipe.bgm_volume_pct ?? 20)}%</span>
+              </div>` : ""}
 
             <div class="grid grid-cols-1 md:grid-cols-3 gap-3">
               <div>
@@ -2011,12 +2020,37 @@
           hero_source: res.hero_source || "",
           images: res.images || [],
           preset: res.effect_preset || "studio_3d",
+          recipe: res.generation_recipe || {},
         };
-        document.getElementById("seTitle").textContent = `✏️ แก้ไขรูป & Cutout • ${res.title || "#" + id}`;
+        document.getElementById("seTitle").textContent = `✏️ แก้ไขรูป & สูตร AI • ${res.title || "#" + id}`;
         document.getElementById("sePreset").value = _schedEditState.preset;
+        document.getElementById("seRedubCheck").checked = false;
         const heroImg = document.getElementById("seHeroPreview");
         heroImg.src = res.hero_cutout_url || "";
         heroImg.classList.toggle("hidden", !res.hero_cutout_url);
+
+        const rec = _schedEditState.recipe || {};
+        document.getElementById("seVoiceId").value = rec.voice_id || "bcdIY58WBBzAMmef52NW";
+        const vs = rec.voice_settings || {};
+        document.getElementById("seRecipeMeta").innerHTML = `
+          <div><span class="text-slate-400">เสียงพูด:</span> <span class="text-sky-300 font-semibold">${esc(rec.tts_label || "ElevenLabs eleven_v4")}</span></div>
+          <div><span class="text-slate-400">นักพากย์:</span> <span class="text-white">${esc(rec.voice_name || rec.voice_id || "Zie")}</span></div>
+          <div><span class="text-slate-400">ตั้งค่าเสียง:</span> <span class="text-amber-200">stability=${esc(vs.stability ?? 0.48)} • similarity=${esc(vs.similarity_boost ?? 0.78)} • style=${esc(vs.style ?? 0.22)}</span></div>
+          <div><span class="text-slate-400">สคริปต์ AI:</span> <span class="text-emerald-300">${esc(rec.script_model || "-")} (${esc(rec.reel_format || "-")})</span></div>
+          <div><span class="text-slate-400">ภาพ & BGM:</span> <span class="text-violet-300">${esc(rec.visual_style || "nu_hyperframe (No-Avatar)")} • BGM ${esc(rec.bgm_volume_pct ?? 20)}% • Cover ${esc(rec.cover_slate_sec ?? 0.6)}s</span></div>
+        `;
+        const scList = rec.scenes || [];
+        document.getElementById("seSceneScripts").innerHTML = scList.length
+          ? scList.map((sc, idx) => `
+              <div class="bg-slate-900 border border-slate-800 rounded-lg p-2">
+                <div class="flex items-center justify-between text-[10px] text-slate-400 mb-1">
+                  <span class="font-semibold text-sky-300">Scene ${sc.scene || (idx + 1)} (${esc(sc.tab_label || "")})</span>
+                  <span>${sc.start_sec != null ? `${sc.start_sec}s -> ${sc.end_sec}s` : ""} • ${esc(sc.model_used || "")}</span>
+                </div>
+                <input type="text" data-sc-script="${idx}" value="${esc(sc.voiceover_th || "")}" class="w-full bg-slate-950 border border-slate-700 rounded px-2 py-1 text-xs text-slate-100">
+              </div>
+            `).join("")
+          : `<div class="text-[11px] text-slate-400">คลิปรุ่นก่อนหน้ายังไม่ได้บันทึกบทแยก Scene ไว้ (ถ้าติ๊กพากย์เสียงใหม่ ด้านล่างระบบจะสร้างบท + พากย์ด้วย <code class="text-sky-300">eleven_v4 Single-Pass</code> ให้อัตโนมัติทันที)</div>`;
 
         const kfBox = document.getElementById("seKeyframes");
         kfBox.innerHTML = (res.keyframes || []).map(k => `
@@ -2099,6 +2133,12 @@
         const activeNames = (_schedEditState.images || []).filter(x => x.active).map(x => x.name);
         fd.append("active_sources_json", JSON.stringify(activeNames));
         fd.append("effect_preset", document.getElementById("sePreset").value || "studio_3d");
+        fd.append("redub_voice", document.getElementById("seRedubCheck").checked ? "1" : "0");
+        fd.append("voice_id", document.getElementById("seVoiceId").value || "bcdIY58WBBzAMmef52NW");
+        const scInputs = Array.from(document.querySelectorAll("[data-sc-script]"));
+        if (scInputs.length) {
+          fd.append("script_json", JSON.stringify(scInputs.map(el => el.value)));
+        }
 
         const hf = document.getElementById("seHeroUpload").files[0];
         if (hf) fd.append("hero_file", hf);
@@ -2173,6 +2213,29 @@
           <div>
             <div class="text-xs font-bold text-slate-300 mb-1.5">3) ภาพ Keyframe ตัวอย่างในคลิป (Scene 1–4)</div>
             <div id="seKeyframes" class="grid grid-cols-4 gap-2"></div>
+          </div>
+
+          <div class="bg-slate-950 border border-slate-800 rounded-xl p-3.5 space-y-2.5">
+            <div class="flex flex-wrap items-center justify-between gap-2">
+              <div class="text-xs font-bold text-fuchsia-300">4) 🧬 สูตร AI ที่ใช้สร้างคลิปนี้ (Generation Recipe) & แก้บทพากย์</div>
+              <label class="flex items-center gap-1.5 text-[11px] font-semibold text-amber-300 cursor-pointer">
+                <input id="seRedubCheck" type="checkbox">
+                🎙️ พากย์เสียง eleven_v4 ต่อเนื่องใหม่ (Single-Pass)
+              </label>
+            </div>
+            <div id="seRecipeMeta" class="grid grid-cols-1 md:grid-cols-2 gap-1.5 text-[11px] bg-slate-900/70 rounded-lg p-2.5 border border-slate-800"></div>
+            <div>
+              <label class="text-[11px] text-slate-400">นักพากย์เมื่อสั่งพากย์เสียงใหม่ (ใช้ ElevenLabs eleven_v4 /with-timestamps)</label>
+              <select id="seVoiceId" class="mt-1 w-full bg-slate-900 border border-slate-700 rounded-lg px-2.5 py-1.5 text-xs text-white">
+                <option value="bcdIY58WBBzAMmef52NW">Zie — หนุ่มไทยสายเทค/รีวิว (แนะนำ)</option>
+                <option value="TX3LPaxmHKxFdv7VOQHJ">Liam — ครีเอเตอร์โซเชียล กระฉับกระเฉง</option>
+                <option value="IKne3meq5aSn9XLyUdCD">Charlie — มั่นใจ พลังสูง</option>
+                <option value="iP95p4xoKVk53GoZ742B">Chris — เป็นกันเอง สบายๆ</option>
+                <option value="cgSgspJ2msm6clMCkdW9">Jessica — สดใส อบอุ่น (เสียงหญิง)</option>
+                <option value="EXAVITQu4vr4xnSDxMaL">Sarah — มั่นใจ น่าเชื่อถือ (เสียงหญิง)</option>
+              </select>
+            </div>
+            <div id="seSceneScripts" class="space-y-1.5 max-h-44 overflow-y-auto pr-1"></div>
           </div>
         </div>
       </div>
