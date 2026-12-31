@@ -161,6 +161,77 @@ def _gemini_seo_article(prod: dict, pros: list[str], cons: list[str]) -> dict:
     raise RuntimeError("Failed to generate SEO article via Gemini")
 
 
+def _gemini_filter_gallery_images(img_paths: list[Path], product_title: str) -> tuple[list[Path], list[Path]]:
+    """Use Gemini Vision to reject photos with human models/presenters and pick cleanest product-only hero."""
+    if len(img_paths) <= 1:
+        return list(img_paths), []
+    api_key = (os.getenv("GEMINI_API_KEY") or "").strip()
+    if not api_key:
+        return list(img_paths), []
+
+    try:
+        import base64
+        import io
+        from PIL import Image
+
+        parts: list[dict[str, Any]] = [
+            {
+                "text": (
+                    f"Analyze these {len(img_paths)} Shopee product images for: {product_title}\n"
+                    "Each image is labeled Index 0 to N-1 in order.\n"
+                    "Return JSON ONLY:\n"
+                    "{\n"
+                    '  "hero_best_index": integer (index of the cleanest standalone product photo on plain/simple background, full uncropped product, NO human face/presenter/model),\n'
+                    '  "clean_indices": [integers] (ordered list of image indices that contain ONLY the product / specs / real unboxing WITHOUT any prominent human face, model, celebrity, or presenter),\n'
+                    '  "human_indices": [integers] (indices showing human models, presenters, celebrities, or faces that should be excluded)\n'
+                    "}\n"
+                    "Rules: Be strict against presenters/models/faces! Product packaging, spec diagrams, closeups, or hands-free usage shots are clean."
+                )
+            }
+        ]
+        for idx, p in enumerate(img_paths):
+            with Image.open(p) as im:
+                rgb = im.convert("RGB")
+                rgb.thumbnail((420, 420), Image.Resampling.LANCZOS)
+                buf = io.BytesIO()
+                rgb.save(buf, format="JPEG", quality=78)
+            parts.append({"text": f"Index {idx} ({p.name}):"})
+            parts.append({"inline_data": {"mime_type": "image/jpeg", "data": base64.b64encode(buf.getvalue()).decode("ascii")}})
+
+        res = requests.post(
+            f"https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key={api_key}",
+            json={"contents": [{"parts": parts}], "generationConfig": {"responseMimeType": "application/json", "temperature": 0.1}},
+            timeout=45,
+        )
+        res.raise_for_status()
+        parsed = json.loads(res.json()["candidates"][0]["content"]["parts"][0]["text"])
+        human_set = {int(i) for i in (parsed.get("human_indices") or []) if isinstance(i, int) or str(i).isdigit()}
+        clean_raw = [int(i) for i in (parsed.get("clean_indices") or []) if (isinstance(i, int) or str(i).isdigit()) and int(i) not in human_set]
+        hero_idx = parsed.get("hero_best_index")
+
+        ordered_clean: list[Path] = []
+        seen_idx: set[int] = set()
+        if isinstance(hero_idx, int) and 0 <= hero_idx < len(img_paths) and hero_idx not in human_set:
+            ordered_clean.append(img_paths[hero_idx])
+            seen_idx.add(hero_idx)
+        for ci in clean_raw:
+            if 0 <= ci < len(img_paths) and ci not in seen_idx:
+                ordered_clean.append(img_paths[ci])
+                seen_idx.add(ci)
+        for i in range(len(img_paths)):
+            if i not in seen_idx and i not in human_set:
+                ordered_clean.append(img_paths[i])
+                seen_idx.add(i)
+
+        excluded = [img_paths[i] for i in range(len(img_paths)) if i in human_set and i not in seen_idx]
+        if ordered_clean:
+            print(f"🖼️ Gemini Vision filter: {len(ordered_clean)} clean images (hero={ordered_clean[0].name}), excluded {len(excluded)} with humans", flush=True)
+            return ordered_clean, excluded
+    except Exception as exc:
+        print(f"⚠️ Gemini Vision gallery filter warning: {exc}", flush=True)
+    return list(img_paths), []
+
+
 def _normalize_img(u: str) -> str:
     s = (u or "").strip()
     if s.startswith("//"):
@@ -428,22 +499,26 @@ def generate_single_product_reel(
     # 2. Prepare Motion-Review project directory (exact mr_omron_v3 no-avatar style)
     proj_id = f"auto_reel_{iid}_{int(time.time())}"
     p_dir = mr_queue.get_project_dir(proj_id)
-    img_paths: list[Path] = []
-    media_shots: list[dict[str, Any]] = []
+    all_downloaded: list[Path] = []
+    all_shot_meta: dict[str, dict[str, Any]] = {}
 
-    for idx, img_u in enumerate(enriched["gallery"][:6], start=1):
+    for idx, img_u in enumerate(enriched["gallery"][:7], start=1):
         out_p = p_dir / f"source_gal_{idx}.jpg"
         if mr_sb.download_product_image(img_u, out_p):
-            img_paths.append(out_p)
-            media_shots.append({"path": str(out_p), "type": "image", "is_real": False})
-    for idx, b_u in enumerate(enriched["buyer_photos"][:2], start=1):
+            all_downloaded.append(out_p)
+            all_shot_meta[out_p.name] = {"path": str(out_p), "type": "image", "is_real": False}
+    for idx, b_u in enumerate(enriched["buyer_photos"][:3], start=1):
         out_p = p_dir / f"source_buyer_{idx}.jpg"
         if mr_sb.download_product_image(b_u, out_p):
-            img_paths.append(out_p)
-            media_shots.append({"path": str(out_p), "type": "image", "is_real": True})
+            all_downloaded.append(out_p)
+            all_shot_meta[out_p.name] = {"path": str(out_p), "type": "image", "is_real": True}
 
-    if not img_paths:
+    if not all_downloaded:
         return {"ok": False, "error": f"Could not download product images for {iid}"}
+
+    clean_imgs, excluded_imgs = _gemini_filter_gallery_images(all_downloaded, prod["title"])
+    img_paths: list[Path] = list(clean_imgs)
+    media_shots: list[dict[str, Any]] = [all_shot_meta[p.name] for p in img_paths if p.name in all_shot_meta]
 
     price_str = str(int(round(float(prod.get("price") or 0)))) if float(prod.get("price") or 0) > 0 else ""
     notes_lines = [f"สรุปรีวิวสินค้า: {prod['title']}"]
@@ -578,6 +653,28 @@ def generate_single_product_reel(
         source_system="motionreview_auto",
     )
 
+    # Persist state so Post-Check Image Editor can fast re-render using existing audio/BGM
+    state_payload = {
+        "proj_id": proj_id,
+        "prod": prod,
+        "price_str": price_str,
+        "sb_reel": sb_reel,
+        "timings": tts_res["timings"],
+        "total_duration": float(tts_res["total_duration"]),
+        "use_avatar": use_avatar,
+        "voice_id": voice_id,
+        "audio_file": audio_for_render.name,
+        "slug": slug,
+        "review_url": review_url,
+        "aff_link": aff_link,
+        "hero_source": img_paths[0].name if img_paths else "",
+        "active_sources": [p.name for p in img_paths],
+        "excluded_sources": [p.name for p in excluded_imgs],
+        "all_sources": [p.name for p in all_downloaded],
+        "effect_preset": "studio_3d",
+    }
+    (p_dir / "reel_state.json").write_text(json.dumps(state_payload, ensure_ascii=False, indent=2), encoding="utf-8")
+
     # Pop from priority queue if used
     if prod.get("from_priority"):
         cur_p = [str(x).strip() for x in (settings.get("priority_item_ids") or []) if str(x).strip() != iid]
@@ -590,6 +687,206 @@ def generate_single_product_reel(
         "review_url": review_url,
         "masked_shortlink": f"https://review.bizxthai.com/go/{slug}",
         "gallery_count": len(img_paths),
+        "excluded_human_count": len(excluded_imgs),
+    }
+
+
+def _probe_audio_duration_sec(audio_path: Path) -> float:
+    try:
+        import imageio_ffmpeg
+        import subprocess
+        ff = imageio_ffmpeg.get_ffmpeg_exe()
+        proc = subprocess.run([ff, "-i", str(audio_path)], capture_output=True, text=True)
+        m = re.search(r"Duration:\s*(\d+):(\d+):(\d+(?:\.\d+)?)", proc.stderr or "")
+        if m:
+            return round(int(m.group(1)) * 3600 + int(m.group(2)) * 60 + float(m.group(3)), 2)
+    except Exception:
+        pass
+    return 24.0
+
+
+def rerender_product_reel(
+    sched_item_id: int,
+    hero_source: str = "",
+    active_sources: list[str] | None = None,
+    effect_preset: str = "studio_3d",
+) -> dict:
+    """Fast re-render keeping existing TTS+BGM audio & scripts while swapping hero/scene images."""
+    sched = db.get_scheduled_post(int(sched_item_id))
+    if not sched:
+        return {"ok": False, "error": f"Scheduled post {sched_item_id} not found"}
+
+    vid_existing = Path(sched.get("video_path") or "")
+    proj_id = (sched.get("source_project_id") or "").strip()
+    p_dir = mr_queue.get_project_dir(proj_id) if proj_id else vid_existing.parent
+    if not p_dir.exists() and vid_existing.parent.exists():
+        p_dir = vid_existing.parent
+    if not p_dir.exists():
+        return {"ok": False, "error": f"Project dir not found: {p_dir}"}
+
+    settings = db.get_product_reel_settings()
+    state_file = p_dir / "reel_state.json"
+    state = json.loads(state_file.read_text(encoding="utf-8")) if state_file.exists() else {}
+
+    audio_name = state.get("audio_file") or ("voice_reel_bgm.mp3" if (p_dir / "voice_reel_bgm.mp3").exists() else "voice_reel.mp3")
+    audio_path = p_dir / audio_name
+    if not audio_path.exists():
+        return {"ok": False, "error": f"Audio file not found for fast re-render: {audio_path}"}
+
+    total_duration = float(state.get("total_duration") or _probe_audio_duration_sec(audio_path))
+    iid = str(sched.get("item_id") or (state.get("prod") or {}).get("item_id") or "")
+    db_prod = db.get_product_by_item_id(iid) if iid else None
+    prod = state.get("prod") or db_prod or {
+        "item_id": iid,
+        "title": sched.get("book_title") or sched.get("title") or "สินค้าแนะนำ",
+        "price": 0,
+        "description": "",
+    }
+    price_val = float(prod.get("price") or 0)
+    price_str = state.get("price_str") or (str(int(round(price_val))) if price_val > 0 else "")
+
+    # Gather available clean source images (exclude derived previews & temporary staged files)
+    ignored_prefixes = ("hero_cutout", "book_cover", "cover_", "keyframe_", "story_poll_", "custom_hero_")
+    disk_imgs = sorted(
+        [
+            p for p in p_dir.iterdir()
+            if p.is_file()
+            and p.suffix.lower() in (".jpg", ".jpeg", ".png", ".webp")
+            and not any(p.name.startswith(pref) for pref in ignored_prefixes)
+        ],
+        key=lambda p: p.name,
+    )
+    disk_map = {p.name: p for p in disk_imgs}
+
+    chosen_active = [name for name in (active_sources if active_sources is not None else (state.get("active_sources") or [p.name for p in disk_imgs])) if name in disk_map]
+    if not chosen_active and disk_imgs:
+        chosen_active = [p.name for p in disk_imgs]
+
+    chosen_hero = hero_source if (hero_source and hero_source in disk_map) else (state.get("hero_source") if state.get("hero_source") in disk_map else (chosen_active[0] if chosen_active else ""))
+    if not chosen_hero or chosen_hero not in disk_map:
+        return {"ok": False, "error": "No valid hero/scene image available in project directory"}
+
+    # Stage custom_hero_* copy so renderer guarantees it becomes Scene 1 & Cover Hero Cutout
+    for old_ch in p_dir.glob("custom_hero_*"):
+        old_ch.unlink(missing_ok=True)
+    hero_orig = disk_map[chosen_hero]
+    staged_hero = p_dir / f"custom_hero_{hero_orig.stem}{hero_orig.suffix.lower()}"
+    shutil.copy2(hero_orig, staged_hero)
+
+    ordered_paths: list[Path] = [staged_hero]
+    for nm in chosen_active:
+        if nm == chosen_hero and len(chosen_active) > 1:
+            continue
+        ordered_paths.append(disk_map[nm])
+
+    media_shots = [
+        {"path": str(p), "type": "image", "is_real": p.name.startswith("source_buyer")}
+        for p in ordered_paths
+    ]
+
+    use_avatar = bool(state.get("use_avatar", settings.get("use_avatar", False)))
+    voice_id = str(state.get("voice_id") or settings.get("voice_id") or "bcdIY58WBBzAMmef52NW").strip()
+    sb_reel = state.get("sb_reel")
+    timings = state.get("timings")
+    if not sb_reel or not timings:
+        sb_reel = mr_sb.generate_product_review_storyboard(
+            product={
+                "title": prod.get("title") or sched.get("book_title") or "สินค้าแนะนำ",
+                "price_thb": price_str,
+                "affiliate_link": sched.get("affiliate_link") or "",
+                "category": prod.get("category") or "สินค้าแนะนำ",
+                "content": str(prod.get("description") or "")[:500],
+            },
+            goal="organic",
+            style="nu_hyperframe",
+            use_avatar=use_avatar,
+            avatar_pack="mr_review",
+            voice_preset="auto_storyboard",
+            voice_id=voice_id,
+            ctr_style="random",
+            platform="reel",
+            reel_format="unbox_tutorial",
+            duration_mode="short_15_25",
+            product_image_paths=ordered_paths,
+            api_key=os.getenv("OPENROUTER_API_KEY", ""),
+        )
+        n_sc = max(1, len(sb_reel.get("scenes") or []))
+        step = total_duration / n_sc
+        timings = []
+        for idx, sc in enumerate(sb_reel.get("scenes") or []):
+            s_t = round(idx * step, 2)
+            e_t = round(total_duration if idx == n_sc - 1 else (idx + 1) * step, 2)
+            sc["start_sec"] = s_t
+            sc["end_sec"] = e_t
+            timings.append({"scene": int(sc.get("scene") or (idx + 1)), "start_sec": s_t, "end_sec": e_t})
+        sb_reel["total_duration"] = total_duration
+        if sched.get("title"):
+            sb_reel["title"] = sched["title"]
+
+    ren_res = mr_renderer.render_motion_review_video_and_covers(
+        project_dir=p_dir,
+        storyboard=sb_reel,
+        timings=timings,
+        audio_path=audio_path,
+        total_duration=total_duration,
+        product_images=ordered_paths,
+        goal="organic",
+        style="nu_hyperframe",
+        use_avatar=use_avatar,
+        avatar_pack="mr_review",
+        platform="reel",
+        out_video_name="video_reel.mp4",
+        render_covers=True,
+        price_thb=price_str,
+        project_id=proj_id or f"reel_{sched_item_id}",
+        media_shots=media_shots,
+    )
+    if not ren_res.get("ok"):
+        return {"ok": False, "error": "Motion-Review re-render failed"}
+
+    vid_path = p_dir / "video_reel.mp4"
+    cov_path = p_dir / (ren_res.get("cover_9x16") or "cover_9x16.jpg")
+    slate_sec = float(settings.get("cover_slate_sec") or 0.6)
+    if slate_sec > 0 and cov_path.exists():
+        cover_svg_engine.prepend_cover_slate_to_mp4(cov_path, vid_path, vid_path, duration_sec=slate_sec)
+
+    for old_kf in p_dir.glob("keyframe_*.jpg"):
+        old_kf.unlink(missing_ok=True)
+    hyperframes_engine.extract_keyframes_from_video(vid_path, p_dir)
+
+    updated = db.update_scheduled_post(
+        int(sched_item_id),
+        {
+            "video_path": str(vid_path),
+            "cover_path": str(cov_path) if cov_path.exists() else (sched.get("cover_path") or ""),
+            "last_error": "",
+        },
+    )
+
+    state.update({
+        "proj_id": proj_id,
+        "prod": prod,
+        "price_str": price_str,
+        "sb_reel": sb_reel,
+        "timings": timings,
+        "total_duration": total_duration,
+        "use_avatar": use_avatar,
+        "voice_id": voice_id,
+        "audio_file": audio_path.name,
+        "hero_source": chosen_hero,
+        "active_sources": chosen_active,
+        "all_sources": [p.name for p in disk_imgs],
+        "effect_preset": effect_preset or "studio_3d",
+    })
+    state_file.write_text(json.dumps(state, ensure_ascii=False, indent=2), encoding="utf-8")
+
+    return {
+        "ok": True,
+        "item": updated,
+        "project_dir": str(p_dir),
+        "hero_source": chosen_hero,
+        "active_sources": chosen_active,
+        "keyframes": sorted([p.name for p in p_dir.glob("keyframe_*.jpg")]),
     }
 
 
@@ -620,9 +917,16 @@ if __name__ == "__main__":
     parser.add_argument("--item-id", default="", help="Generate reel for a specific Shopee item_id")
     parser.add_argument("--count", type=int, default=None, help="Generate N product reels")
     parser.add_argument("--status", default="", help="Override status: DRAFT or SCHEDULED")
+    parser.add_argument("--rerender-id", type=int, default=0, help="Fast re-render scheduled_posts.id with updated hero/scene images")
+    parser.add_argument("--hero-source", default="", help="Source filename inside project_dir to promote as hero cutout")
+    parser.add_argument("--active-sources-json", default="", help="JSON array of active source filenames inside project_dir")
+    parser.add_argument("--preset", default="studio_3d", help="Visual effect preset")
     args = parser.parse_args()
 
-    if args.item_id:
+    if args.rerender_id > 0:
+        act_list = json.loads(args.active_sources_json) if args.active_sources_json.strip() else None
+        print(json.dumps(rerender_product_reel(args.rerender_id, hero_source=args.hero_source, active_sources=act_list, effect_preset=args.preset), ensure_ascii=False, indent=2))
+    elif args.item_id:
         print(json.dumps(generate_single_product_reel(item_id=args.item_id, status_override=args.status or "DRAFT"), ensure_ascii=False, indent=2))
     else:
         print(json.dumps(fill_product_reel_buffer(count=args.count, status_override=args.status), ensure_ascii=False, indent=2))

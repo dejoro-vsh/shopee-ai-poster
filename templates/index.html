@@ -1814,9 +1814,9 @@
         <div class="bg-slate-900 border border-slate-800 rounded-2xl p-4 grid grid-cols-1 lg:grid-cols-12 gap-4">
           <div class="lg:col-span-2 flex flex-col items-center gap-2">
             ${it.has_cover
-              ? `<img src="/api/schedule/media/${it.id}/cover" class="w-28 aspect-[9/16] object-cover rounded-xl border border-slate-700" alt="cover">`
+              ? `<img src="/api/schedule/media/${it.id}/cover?v=${Date.now()}" class="w-28 aspect-[9/16] object-cover rounded-xl border border-slate-700" alt="cover">`
               : `<div class="w-28 aspect-[9/16] bg-slate-800 rounded-xl flex items-center justify-center text-xs text-slate-500">No Cover</div>`}
-            ${it.has_video ? `<a href="/api/schedule/media/${it.id}/video" target="_blank" class="text-[11px] px-2.5 py-1 rounded-lg bg-slate-800 hover:bg-slate-700 text-sky-300 border border-slate-700">▶️ ดูคลิป MP4</a>` : ""}
+            ${it.has_video ? `<a href="/api/schedule/media/${it.id}/video?v=${Date.now()}" target="_blank" class="text-[11px] px-2.5 py-1 rounded-lg bg-slate-800 hover:bg-slate-700 text-sky-300 border border-slate-700">▶️ ดูคลิป MP4</a>` : ""}
           </div>
 
           <div class="lg:col-span-10 space-y-3">
@@ -1871,6 +1871,7 @@
             <div class="flex flex-wrap gap-2">
               ${it.status !== "POSTED" ? `
                 <button onclick="saveScheduleItem(${it.id})" class="px-3 py-1.5 rounded-lg bg-sky-600 hover:bg-sky-500 text-xs font-semibold text-white">💾 บันทึกการตั้งค่า</button>
+                ${it.can_edit_images ? `<button onclick="openScheduleImageEditor(${it.id})" class="px-3 py-1.5 rounded-lg bg-violet-600 hover:bg-violet-500 text-xs font-semibold text-white">✏️ แก้ไขรูป &amp; Re-render</button>` : ""}
                 <button onclick="publishScheduleNow(${it.id})" class="px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-xs font-semibold text-white">🚀 โพสต์ลง FB ตอนนี้</button>
               ` : ""}
               <button onclick="deleteScheduleItem(${it.id})" class="px-3 py-1.5 rounded-lg bg-rose-600/20 hover:bg-rose-600/40 text-xs text-rose-300 border border-rose-500/30">🗑️ ลบ</button>
@@ -1993,7 +1994,199 @@
       toast(res.message);
     }
 
+    let _schedEditState = { id: null, hero_source: "", images: [], preset: "studio_3d" };
+
+    async function openScheduleImageEditor(id) {
+      const modal = document.getElementById("schedEditModal");
+      modal.classList.remove("hidden");
+      document.getElementById("seTitle").textContent = "กำลังโหลดภาพจากโปรเจกต์...";
+      document.getElementById("seStatus").textContent = "";
+      document.getElementById("seHeroUpload").value = "";
+      document.getElementById("seSceneUploads").value = "";
+
+      try {
+        const res = await api(`/api/schedule/assets/${id}`);
+        _schedEditState = {
+          id,
+          hero_source: res.hero_source || "",
+          images: res.images || [],
+          preset: res.effect_preset || "studio_3d",
+        };
+        document.getElementById("seTitle").textContent = `✏️ แก้ไขรูป & Cutout • ${res.title || "#" + id}`;
+        document.getElementById("sePreset").value = _schedEditState.preset;
+        const heroImg = document.getElementById("seHeroPreview");
+        heroImg.src = res.hero_cutout_url || "";
+        heroImg.classList.toggle("hidden", !res.hero_cutout_url);
+
+        const kfBox = document.getElementById("seKeyframes");
+        kfBox.innerHTML = (res.keyframes || []).map(k => `
+          <div class="bg-slate-950 border border-slate-800 rounded-xl p-1.5 text-center">
+            <img src="${esc(k.url)}" class="w-full aspect-[9/16] object-cover rounded-lg" alt="${esc(k.name)}">
+            <div class="mt-1 text-[10px] text-slate-400">${esc(k.name.replace("keyframe_","").replace(".jpg",""))}</div>
+          </div>
+        `).join("") || `<div class="col-span-4 text-xs text-slate-500">ยังไม่มี Keyframe</div>`;
+
+        renderSchedEditSources();
+      } catch (e) {
+        toast(`โหลดข้อมูลภาพไม่สำเร็จ: ${e.message}`, true);
+        closeScheduleImageEditor();
+      }
+    }
+
+    function closeScheduleImageEditor() {
+      document.getElementById("schedEditModal").classList.add("hidden");
+    }
+
+    function renderSchedEditSources() {
+      const grid = document.getElementById("seGalleryGrid");
+      const imgs = _schedEditState.images || [];
+      if (!imgs.length) {
+        grid.innerHTML = `<div class="col-span-3 text-xs text-slate-400">ยังไม่มีรูปต้นฉบับในโฟลเดอร์ สามารถอัปโหลดรูปใหม่ด้านบนได้ทันที</div>`;
+        return;
+      }
+      grid.innerHTML = imgs.map((im, idx) => {
+        const isHero = im.name === _schedEditState.hero_source;
+        const active = !!im.active;
+        return `
+          <div class="rounded-xl p-2 border ${isHero ? "border-amber-400 bg-amber-950/20" : (active ? "border-slate-700 bg-slate-950" : "border-rose-900/50 bg-slate-950/40 opacity-55")}">
+            <div class="relative">
+              <img src="${esc(im.url)}" class="w-full h-28 object-cover rounded-lg bg-slate-900" alt="${esc(im.name)}">
+              ${isHero ? `<span class="absolute top-1 left-1 px-1.5 py-0.5 rounded bg-amber-500 text-slate-950 text-[10px] font-bold">⭐ HERO Cutout</span>` : ""}
+              ${im.is_real ? `<span class="absolute top-1 right-1 px-1.5 py-0.5 rounded bg-emerald-600 text-white text-[10px]">ผู้ซื้อจริง</span>` : ""}
+            </div>
+            <div class="mt-1.5 text-[10px] text-slate-400 truncate">${esc(im.name)}</div>
+            <div class="mt-1.5 flex items-center justify-between gap-1">
+              <button type="button" onclick="setEditorHero(${idx})" class="px-2 py-1 rounded text-[10px] font-semibold ${isHero ? "bg-amber-500 text-slate-950" : "bg-slate-800 hover:bg-amber-500/30 text-amber-300"}">
+                ${isHero ? "รูปหลักอยู่" : "⭐ ตั้งเป็น Hero"}
+              </button>
+              <label class="flex items-center gap-1 text-[10px] cursor-pointer ${active ? "text-emerald-300" : "text-rose-300"}">
+                <input type="checkbox" ${active ? "checked" : ""} onchange="toggleEditorSource(${idx}, this.checked)">
+                ${active ? "ใช้ในคลิป" : "ตัดออก"}
+              </label>
+            </div>
+          </div>
+        `;
+      }).join("");
+    }
+
+    function setEditorHero(idx) {
+      const im = (_schedEditState.images || [])[idx];
+      if (!im) return;
+      _schedEditState.hero_source = im.name;
+      im.active = true;
+      renderSchedEditSources();
+    }
+
+    function toggleEditorSource(idx, checked) {
+      const im = (_schedEditState.images || [])[idx];
+      if (!im) return;
+      im.active = !!checked;
+      renderSchedEditSources();
+    }
+
+    async function runScheduleRerender() {
+      const id = _schedEditState.id;
+      if (!id) return;
+      const btn = document.getElementById("seSubmitBtn");
+      const st = document.getElementById("seStatus");
+      btn.disabled = true;
+      btn.textContent = "⏳ กำลังตัด Cutout ใหม่ & Re-render วิดีโอ 3D...";
+      st.textContent = "กรุณารอ ~35–60 วินาที (กำลังใช้เสียงพากย์ + BGM เดิม)...";
+
+      try {
+        const fd = new FormData();
+        fd.append("hero_source", _schedEditState.hero_source || "");
+        const activeNames = (_schedEditState.images || []).filter(x => x.active).map(x => x.name);
+        fd.append("active_sources_json", JSON.stringify(activeNames));
+        fd.append("effect_preset", document.getElementById("sePreset").value || "studio_3d");
+
+        const hf = document.getElementById("seHeroUpload").files[0];
+        if (hf) fd.append("hero_file", hf);
+        const sfs = document.getElementById("seSceneUploads").files;
+        for (let i = 0; i < sfs.length; i++) {
+          fd.append("scene_files", sfs[i]);
+        }
+
+        const res = await fetch(`/api/schedule/rerender/${id}`, { method: "POST", body: fd });
+        const data = await res.json();
+        if (!res.ok || !data.ok) throw new Error(data.detail || data.error || "Re-render failed");
+
+        toast("Re-render คลิปใหม่สำเร็จแล้ว ✅");
+        await openScheduleImageEditor(id);
+        loadSchedule();
+        st.textContent = "✅ Re-render สำเร็จ! เช็กภาพ Cutout และ Keyframe ด้านบนได้เลยครับ";
+      } catch (e) {
+        st.textContent = `❌ ไม่สำเร็จ: ${e.message}`;
+        toast(`Re-render ล้มเหลว: ${e.message}`, true);
+      } finally {
+        btn.disabled = false;
+        btn.textContent = "⚡ Re-render คลิปใหม่ (ใช้เสียง + BGM เดิม)";
+      }
+    }
+
     checkAuth();
   </script>
+
+  <!-- Image & Cutout Post-Check Editor Modal -->
+  <div id="schedEditModal" class="hidden fixed inset-0 z-50 bg-slate-950/85 backdrop-blur-sm overflow-y-auto p-4 md:p-8">
+    <div class="max-w-5xl mx-auto bg-slate-900 border border-slate-700 rounded-2xl p-5 md:p-6 space-y-5 shadow-2xl">
+      <div class="flex items-center justify-between gap-3 border-b border-slate-800 pb-3">
+        <div>
+          <h3 id="seTitle" class="text-base md:text-lg font-bold text-white">✏️ แก้ไขรูป & Re-render</h3>
+          <p class="text-xs text-slate-400">เปลี่ยนรูปหลักทำ Cutout ใหม่ ตัดรูปที่มีนางแบบ/นายแบบออก และคงเสียงพากย์ + BGM 20% เดิมไว้ครบ</p>
+        </div>
+        <button onclick="closeScheduleImageEditor()" class="px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-xs text-slate-300">✕ ปิด</button>
+      </div>
+
+      <div class="grid grid-cols-1 lg:grid-cols-12 gap-5">
+        <div class="lg:col-span-4 space-y-3 bg-slate-950 border border-slate-800 rounded-xl p-4">
+          <div class="text-xs font-bold text-amber-300">1) Hero Cutout ปัจจุบัน (โชว์ Scene 1 & หน้าปก)</div>
+          <div class="w-full h-56 rounded-xl border border-slate-700 flex items-center justify-center overflow-hidden" style="background-image: linear-gradient(45deg, #1e293b 25%, transparent 25%), linear-gradient(-45deg, #1e293b 25%, transparent 25%), linear-gradient(45deg, transparent 75%, #1e293b 75%), linear-gradient(-45deg, transparent 75%, #1e293b 75%); background-size: 20px 20px; background-position: 0 0, 0 10px, 10px -10px, -10px 0;">
+            <img id="seHeroPreview" class="max-h-52 max-w-full object-contain" alt="hero_cutout">
+          </div>
+          <div>
+            <label class="text-[11px] text-sky-300 font-semibold block">📤 อัปโหลดรูปสินค้าหลักใหม่เอง (Hero Cutout)</label>
+            <input id="seHeroUpload" type="file" accept="image/png,image/jpeg,image/webp" class="mt-1 w-full text-xs text-slate-300 file:mr-2 file:py-1.5 file:px-3 file:rounded-lg file:border-0 file:bg-violet-600 file:text-white hover:file:bg-violet-500">
+            <p class="mt-1 text-[10px] text-slate-400">💡 อัปโหลด `.png` พื้นใสมาใช้ตรงๆ หรือ `.jpg` พื้นเรียบให้ AI ตัด Cutout ใหม่ให้ก็ได้ครับ</p>
+          </div>
+          <div>
+            <label class="text-[11px] text-slate-400 block">เอฟเฟกต์ 3D Hero Stage</label>
+            <select id="sePreset" class="mt-1 w-full bg-slate-900 border border-slate-700 rounded-lg px-2.5 py-1.5 text-xs text-white">
+              <option value="studio_3d">✨ 3D Studio Floating + เงาพื้น + แสง Rim</option>
+              <option value="neon_spin">🌀 Neon 3D Turntable Glow</option>
+            </select>
+          </div>
+        </div>
+
+        <div class="lg:col-span-8 space-y-4">
+          <div>
+            <div class="flex flex-wrap items-center justify-between gap-2 mb-2">
+              <div class="text-xs font-bold text-sky-300">2) รูปในคลิปแต่ละฉาก (ติ๊กออกเพื่อตัดรูปที่มีคน/นางแบบ)</div>
+              <label class="text-[11px] px-2.5 py-1 rounded-lg bg-slate-800 hover:bg-slate-700 text-emerald-300 border border-emerald-500/30 cursor-pointer">
+                ➕ เพิ่มรูปฉากสินค้าเอง (เลือกหลายรูปได้)
+                <input id="seSceneUploads" type="file" accept="image/png,image/jpeg,image/webp" multiple class="hidden">
+              </label>
+            </div>
+            <div id="seGalleryGrid" class="grid grid-cols-2 sm:grid-cols-3 gap-2.5 max-h-72 overflow-y-auto pr-1"></div>
+          </div>
+
+          <div>
+            <div class="text-xs font-bold text-slate-300 mb-1.5">3) ภาพ Keyframe ตัวอย่างในคลิป (Scene 1–4)</div>
+            <div id="seKeyframes" class="grid grid-cols-4 gap-2"></div>
+          </div>
+        </div>
+      </div>
+
+      <div class="flex flex-wrap items-center justify-between gap-3 border-t border-slate-800 pt-3">
+        <div id="seStatus" class="text-xs text-slate-300"></div>
+        <div class="flex items-center gap-2">
+          <button onclick="closeScheduleImageEditor()" class="px-4 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-xs text-slate-300">ยกเลิก</button>
+          <button id="seSubmitBtn" onclick="runScheduleRerender()" class="px-5 py-2 rounded-xl bg-gradient-to-r from-violet-600 to-sky-600 hover:from-violet-500 hover:to-sky-500 text-xs font-bold text-white shadow-lg">
+            ⚡ Re-render คลิปใหม่ (ใช้เสียง + BGM เดิม)
+          </button>
+        </div>
+      </div>
+    </div>
+  </div>
 </body>
 </html>

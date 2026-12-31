@@ -1963,6 +1963,10 @@ def api_schedule_list(request: Request, series_key: str = ""):
     for it in items:
         it["has_video"] = bool(it.get("video_path") and os.path.exists(it["video_path"]))
         it["has_cover"] = bool(it.get("cover_path") and os.path.exists(it["cover_path"]))
+        it["can_edit_images"] = bool(
+            (it.get("series_key") or "") == "product-auto-reel"
+            or "motionreview" in (it.get("video_path") or "").lower()
+        )
         it["short_aff_link"] = resolve_masked_short_aff_link(it)
         it["preview_comment"] = render_first_comment(
             it.get("first_comment_template") or "",
@@ -1972,6 +1976,176 @@ def api_schedule_list(request: Request, series_key: str = ""):
         )
     series_list = sorted({(it.get("series_key") or "").strip() for it in items if (it.get("series_key") or "").strip()})
     return {"ok": True, "items": items, "series": series_list}
+
+
+def _resolve_schedule_project_dir(it: dict) -> str:
+    pid = (it.get("source_project_id") or "").strip()
+    mr_root = os.getenv("MOTIONREVIEW_MEDIA_DIR", "/Users/mac/UncleSuperApp/media/motionreview")
+    if pid:
+        cand = os.path.join(mr_root, pid)
+        if os.path.isdir(cand):
+            return cand
+    vpath = (it.get("video_path") or "").strip()
+    if vpath and os.path.isdir(os.path.dirname(vpath)):
+        return os.path.dirname(vpath)
+    return ""
+
+
+@app.get("/api/schedule/media/{item_id}/file")
+def api_schedule_media_file(request: Request, item_id: int, name: str = ""):
+    _require_auth(request)
+    it = get_scheduled_post(item_id)
+    if not it:
+        raise HTTPException(status_code=404, detail="Item not found")
+    pdir = _resolve_schedule_project_dir(it)
+    clean_name = os.path.basename((name or "").strip())
+    if not pdir or not clean_name:
+        raise HTTPException(status_code=400, detail="Invalid project file request")
+    target = os.path.realpath(os.path.join(pdir, clean_name))
+    if not target.startswith(os.path.realpath(pdir) + os.sep) or not os.path.isfile(target):
+        raise HTTPException(status_code=404, detail="File not found")
+    ext = os.path.splitext(clean_name)[1].lower()
+    mtype = "image/png" if ext == ".png" else ("image/webp" if ext == ".webp" else "image/jpeg")
+    return FileResponse(target, media_type=mtype)
+
+
+@app.get("/api/schedule/assets/{item_id}")
+def api_schedule_assets(request: Request, item_id: int):
+    _require_auth(request)
+    it = get_scheduled_post(item_id)
+    if not it:
+        raise HTTPException(status_code=404, detail="Item not found")
+    pdir = _resolve_schedule_project_dir(it)
+    if not pdir or not os.path.isdir(pdir):
+        raise HTTPException(status_code=404, detail="Project directory not found")
+
+    state_file = os.path.join(pdir, "reel_state.json")
+    state = {}
+    if os.path.isfile(state_file):
+        try:
+            with open(state_file, "r", encoding="utf-8") as f:
+                state = json.load(f)
+        except Exception:
+            state = {}
+
+    ignored_prefixes = ("hero_cutout", "book_cover", "cover_", "keyframe_", "story_poll_", "custom_hero_")
+    disk_imgs = sorted(
+        fn for fn in os.listdir(pdir)
+        if os.path.isfile(os.path.join(pdir, fn))
+        and os.path.splitext(fn)[1].lower() in (".jpg", ".jpeg", ".png", ".webp")
+        and not any(fn.startswith(pref) for pref in ignored_prefixes)
+    )
+    active_set = set(state.get("active_sources") or disk_imgs)
+    excluded_set = set(state.get("excluded_sources") or [])
+    hero_src = state.get("hero_source") or (state.get("active_sources")[0] if state.get("active_sources") else (disk_imgs[0] if disk_imgs else ""))
+
+    ts_now = int(datetime.now().timestamp())
+    images_meta = []
+    for fn in disk_imgs:
+        images_meta.append({
+            "name": fn,
+            "url": f"/api/schedule/media/{item_id}/file?name={fn}&v={ts_now}",
+            "active": (fn in active_set) and (fn not in excluded_set),
+            "excluded": fn in excluded_set,
+            "is_hero": fn == hero_src,
+            "is_real": fn.startswith("source_buyer"),
+            "is_custom": fn.startswith("upload_"),
+        })
+
+    kf_files = sorted(
+        fn for fn in os.listdir(pdir)
+        if fn.startswith("keyframe_") and fn.endswith(".jpg") and os.path.isfile(os.path.join(pdir, fn))
+    )
+    kf_files.sort(key=lambda fn: int(re.search(r"(\d+)", fn).group(1)) if re.search(r"(\d+)", fn) else 0)
+    keyframes = [{"name": fn, "url": f"/api/schedule/media/{item_id}/file?name={fn}&v={ts_now}"} for fn in kf_files]
+
+    hero_cut_url = ""
+    if os.path.isfile(os.path.join(pdir, "hero_cutout.png")):
+        hero_cut_url = f"/api/schedule/media/{item_id}/file?name=hero_cutout.png&v={ts_now}"
+
+    return {
+        "ok": True,
+        "item_id": item_id,
+        "title": it.get("title") or "",
+        "hero_source": hero_src,
+        "hero_cutout_url": hero_cut_url,
+        "effect_preset": state.get("effect_preset") or "studio_3d",
+        "images": images_meta,
+        "keyframes": keyframes,
+    }
+
+
+@app.post("/api/schedule/rerender/{item_id}")
+async def api_schedule_rerender(
+    request: Request,
+    item_id: int,
+    hero_source: str = Form(""),
+    active_sources_json: str = Form(""),
+    effect_preset: str = Form("studio_3d"),
+    hero_file: UploadFile = File(None),
+    scene_files: List[UploadFile] = File(None),
+):
+    _require_auth(request)
+    it = get_scheduled_post(item_id)
+    if not it:
+        raise HTTPException(status_code=404, detail="Item not found")
+    pdir = _resolve_schedule_project_dir(it)
+    if not pdir or not os.path.isdir(pdir):
+        raise HTTPException(status_code=404, detail="Project directory not found")
+
+    ts_tag = int(datetime.now().timestamp())
+    final_hero = os.path.basename((hero_source or "").strip())
+    try:
+        active_list = json.loads(active_sources_json) if active_sources_json.strip() else []
+    except Exception:
+        active_list = []
+    active_list = [os.path.basename(str(x)) for x in active_list if str(x).strip()]
+
+    if hero_file and hero_file.filename:
+        ext = os.path.splitext(hero_file.filename)[1].lower() or ".png"
+        if ext not in (".jpg", ".jpeg", ".png", ".webp"):
+            ext = ".png"
+        h_name = f"upload_hero_{ts_tag}{ext}"
+        with open(os.path.join(pdir, h_name), "wb") as f:
+            f.write(await hero_file.read())
+        final_hero = h_name
+        if h_name not in active_list:
+            active_list.insert(0, h_name)
+
+    if scene_files:
+        for idx, sf in enumerate(scene_files, start=1):
+            if not sf or not sf.filename:
+                continue
+            ext = os.path.splitext(sf.filename)[1].lower() or ".jpg"
+            if ext not in (".jpg", ".jpeg", ".png", ".webp"):
+                ext = ".jpg"
+            s_name = f"upload_scene_{ts_tag}_{idx}{ext}"
+            with open(os.path.join(pdir, s_name), "wb") as f:
+                f.write(await sf.read())
+            active_list.append(s_name)
+
+    py_venv = os.getenv("UNCLE_VENV_PYTHON", "/Users/mac/UncleSuperApp/venv/bin/python")
+    script_p = os.path.join(BASE_DIR, "auto_product_reel.py")
+    if not os.path.exists(py_venv) or not os.path.exists(script_p):
+        raise HTTPException(status_code=500, detail="Missing UncleSuperApp venv or auto_product_reel.py")
+
+    cmd = [py_venv, script_p, "--rerender-id", str(item_id), "--preset", (effect_preset or "studio_3d").strip()]
+    if final_hero:
+        cmd.extend(["--hero-source", final_hero])
+    if active_list:
+        cmd.extend(["--active-sources-json", json.dumps(active_list, ensure_ascii=False)])
+
+    proc = subprocess.run(cmd, cwd=BASE_DIR, capture_output=True, text=True, timeout=240)
+    if proc.returncode != 0:
+        raise HTTPException(status_code=500, detail=f"Re-render error: {(proc.stderr or proc.stdout)[-400:]}")
+    try:
+        m_json = re.search(r"\{[\s\S]*\}\s*$", proc.stdout or "")
+        out_data = json.loads(m_json.group(0)) if m_json else {"ok": True}
+    except Exception:
+        out_data = {"ok": True, "raw": (proc.stdout or "")[-400:]}
+    if not out_data.get("ok"):
+        raise HTTPException(status_code=500, detail=out_data.get("error") or "Re-render failed")
+    return out_data
 
 
 @app.get("/api/schedule/media/{item_id}/{kind}")
