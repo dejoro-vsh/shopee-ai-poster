@@ -101,11 +101,13 @@ class _RapidClient:
     def get_product_details(self, url: str) -> dict:
         m = re.search(r"product/(\d+)/(\d+)", url)
         cid = f"detail_{m.group(1)}_{m.group(2)}" if m else f"detail_{hashlib.md5(url.encode()).hexdigest()[:10]}"
-        return self._get("/products/details", {"url": url, "country": "th"}, cid)
+        return self._get("/products/details", {"product": url, "country": "th"}, cid)
 
     def get_shop_reviews(self, shop_id: str) -> list[dict]:
-        data = self._get("/shops/reviews", {"shop_id": str(shop_id), "country": "th"}, f"reviews_{shop_id}")
-        return data.get("results") or []
+        data = self._get("/shops/reviews", {"shop": str(shop_id), "country": "th"}, f"reviews_{shop_id}")
+        if isinstance(data, list):
+            return data
+        return data.get("results") or data.get("reviews") or []
 
 
 def _gemini_seo_article(prod: dict, pros: list[str], cons: list[str]) -> dict:
