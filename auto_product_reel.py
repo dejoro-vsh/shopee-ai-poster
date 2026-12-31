@@ -52,7 +52,7 @@ django.setup()
 import urllib.parse
 
 import db
-from local_catalog import LOCAL_DB_PATH
+LOCAL_DB_PATH = os.getenv("LOCAL_CATALOG_DB_PATH") or str(POSTER_DIR / "local_catalog.db")
 from motionreview import queue_service as mr_queue, renderer as mr_renderer, storyboard_service as mr_sb, tts_service as mr_tts
 from videotools import bgm_engine, cover_svg_engine, hyperframes_engine
 
